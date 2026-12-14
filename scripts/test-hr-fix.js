@@ -28,7 +28,7 @@ function makeEnv(opts) {
     research: { done: {} },
     hr: null
   };
-  if (opts.hrUnlocked) g.research.done.hr = { lv: 1 };
+  if (opts.hrUnlocked) g.research.done.hr = { lv: opts.hrLevel || 1 };
   const stateLog = [];
   const window = {
     State: {
@@ -42,9 +42,17 @@ function makeEnv(opts) {
       level: (id) => g.research.done[id] ? (g.research.done[id].lv || 1) : 0
     },
     RESEARCH_BY_ID: {
-      hr: { id: 'hr', levels: [{ cap: 12, trainMul: 1 }, { cap: 24, trainMul: 1.1 }] }
+      hr: { id: 'hr', levels: [
+        { cap: 12, trainMul: 1 }, { cap: 16, trainMul: 0.95 }, { cap: 24, trainMul: 0.9 },
+        { cap: 32, trainMul: 0.85 }, { cap: 42, trainMul: 0.8 }
+      ] }
     },
-    AC_GET: () => null,
+    /* 与真实 AC_GET 一致：大小写无关，返回库内登记的规范 id */
+    AC_GET: (id) => {
+      const ci = { c909: 'C909', a320neo: 'A320neo', a319neo: 'A319neo', b738: 'B738' };
+      const k = ci[String(id || '').toLowerCase()];
+      return k ? { id: k, short: k, cat: 'narrow', tier: 1 } : null;
+    },
     AC_BY_ID: {},
     U: { money: (n) => '¥' + Math.round(n).toLocaleString('en-US'), esc: (s) => String(s) },
     console: console
@@ -166,6 +174,50 @@ ok('盲招仍走原报价制（向后兼容）', () => {
   const r = e.HR.hire({ channel: 'social', role: 'pilot', post: 1 });
   assert(r.ok, '录用应成功');
   assert(r.person.salary === q.salary, '盲招薪资应等于报价');
+});
+
+/* ============================================================
+   v5.1.11：编制上限必须跟着机型数走，机型 ID 大小写必须归一
+   ============================================================ */
+
+ok('编制 = 等级基数 + 每型 5 个持照席位', () => {
+  const e = makeEnv({ hrUnlocked: true, hrLevel: 1, fleet: [{ type: 'C909' }, { type: 'A320neo' }, { type: 'B738' }] });
+  assert(e.HR.capBase() === 12, '等级基数应为 12，得到 ' + e.HR.capBase());
+  assert(e.HR.capNeed() === 15, '3 个机型应折 15 人，得到 ' + e.HR.capNeed());
+  assert(e.HR.cap() === 27, 'cap 应为 27，得到 ' + e.HR.cap());
+});
+
+ok('同一机型的大小写变体只算一个机型', () => {
+  const e = makeEnv({ hrUnlocked: true, hrLevel: 1, fleet: [{ type: 'A320neo' }, { type: 'A320NEO' }, { type: 'A319neo' }] });
+  assert(e.HR.capNeed() === 10, '去重后 2 个机型应折 10 人，得到 ' + e.HR.capNeed());
+});
+
+ok('机型资格匹配大小写无关（不会再误判停场）', () => {
+  const fleet = [{ type: 'A320NEO' }, { type: 'A320NEO' }];
+  const e = makeEnv({ hrUnlocked: true, hrLevel: 1, fleet });
+  e.HR.normalize(e.g);
+  /* 两人按规范 id 登记，机队写的是大写 —— 旧实现会当成「无持照机组」直接 0 派遣 */
+  e.g.hr.staff = [
+    { id: 'P1', name: '甲', role: 'pilot', post: 1, exp: 5, skill: 50, salary: 30000, types: ['A320neo'], hired: 1, benefits: {}, mood: 70 },
+    { id: 'P2', name: '乙', role: 'pilot', post: 1, exp: 5, skill: 50, salary: 30000, types: ['A320neo'], hired: 1, benefits: {}, mood: 70 },
+    { id: 'P3', name: '丙', role: 'cabin', post: 1, exp: 5, skill: 50, salary: 15000, types: ['A320neo'], hired: 1, benefits: {}, mood: 70 },
+    { id: 'P4', name: '丁', role: 'cabin', post: 1, exp: 5, skill: 50, salary: 15000, types: ['A320neo'], hired: 1, benefits: {}, mood: 70 },
+    { id: 'P5', name: '戊', role: 'maint', post: 1, exp: 5, skill: 50, salary: 19000, types: ['A320neo'], hired: 1, benefits: {}, mood: 70 }
+  ];
+  assert(e.HR.dispatchRatio('A320NEO') === 1, '三档齐全应可派 100%，得到 ' + e.HR.dispatchRatio('A320NEO'));
+  assert(e.HR.dispatchRatio('A320neo') === 1, '换小写写法也应命中同一批人');
+});
+
+ok('多机型时期编制不再被 42 人天花板卡死', () => {
+  /* 复现玩家档：满级（42）+ 25 个机型、123 人在册
+     —— 旧 cap 42 会让招聘永久提示「编制已满」，可派比例被锁在 50% */
+  const fleet = [];
+  for (let i = 0; i < 25; i++) fleet.push({ type: 'T' + i });
+  const e = makeEnv({ hrUnlocked: true, hrLevel: 5, fleet });
+  assert(e.HR.cap() === 42 + 125, 'cap 应为 167，得到 ' + e.HR.cap());
+  assert(e.HR.cap() > 123, 'cap 必须容得下 123 人在册，否则永远补不上最后一档');
+  const r = e.HR.canHire('social', 'pilot', 0);
+  assert(r.ok, '超编死锁应解除，实际返回：' + (r.msg || ''));
 });
 
 console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');

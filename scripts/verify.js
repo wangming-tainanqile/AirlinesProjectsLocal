@@ -531,7 +531,10 @@ async function req(p, opt) {
   vm.runInContext(fs.readFileSync(path.join(root, 'game/js/data/research_v5.1.2.js'), 'utf8'), hbx);
   vm.runInContext(hrSrc, hbx);
   const HR = hbx.HR;
-  check('行政部模块加载并可解锁', !!HR && HR.unlocked() === true && HR.cap() === 10, 'cap=' + (HR && HR.cap()));
+  /* v5.1.11：编制 = 等级基数 + 每在役机型 5 个持照席位。
+     本组机队 2 个机型（A320 / B738），Lv.1 基数 10 → 10 + 2×5 = 20 */
+  check('行政部模块加载并可解锁', !!HR && HR.unlocked() === true && HR.cap() === 20
+    && HR.capBase() === 10 && HR.capNeed() === 10, 'cap=' + (HR && HR.cap()));
   const hrRes = hbx.RESEARCH_BY_ID.hr;
   check('行政部五级：编制递增、培训报价递减', hrRes.levels.length === 5 && hrRes.levels[4].cap === 42
     && Math.abs(hrRes.levels[4].trainMul - 0.8) < 1e-9
@@ -570,10 +573,10 @@ async function req(p, opt) {
     return f2.ok === true && f2.dispatch === false && f2.severance === 0
       && hgg.hr.fear === 2 && hgg.hr.stats.fired === 2;
   })(), 'fear=' + hgg.hr.fear);
-  /* 编制上限 */
+  /* 编制上限（= 等级 10 + 2 机型×5 = 20） */
   let guard = 0;
-  while (hgg.hr.staff.length < 10 && guard++ < 20) HR.hire({ channel: 'campus', role: 'pilot', post: 0 });
-  check('编制上限阻止继续招聘', hgg.hr.staff.length === 10 && HR.canHire('campus', 'maint', 0).ok === false,
+  while (hgg.hr.staff.length < 20 && guard++ < 40) HR.hire({ channel: 'campus', role: 'pilot', post: 0 });
+  check('编制上限阻止继续招聘', hgg.hr.staff.length === 20 && HR.canHire('campus', 'maint', 0).ok === false,
     'n=' + hgg.hr.staff.length);
   /* 调岗 */
   const pA = hgg.hr.staff[0];
@@ -605,7 +608,7 @@ async function req(p, opt) {
   check('仅缴工伤 0.35% 且险金成本下降', Math.abs(HR.list().filter(x => x.id === pB.id)[0].benefitRate - 0.0035) < 0.001
     && HR.benefitMonthly() < benFive, 'ben=' + HR.benefitMonthly() + ' five=' + benFive);
   const allSet = HR.setBenefitsAll(['pension', 'medical', 'unemp', 'injury', 'maternity', 'fund']);
-  check('套用到全员工资单', allSet.ok === true && allSet.count === 10
+  check('套用到全员工资单', allSet.ok === true && allSet.count === hgg.hr.staff.length
     && HR.list().every(x => Math.abs(x.benefitRate - 0.345) < 1e-9), 'n=' + allSet.count);
   /* 培训 */
   const tq = HR.trainQuote('A320');
@@ -648,10 +651,11 @@ async function req(p, opt) {
     return bad > good && bad <= 0.25;
   })(), '');
   /* 辞呈：强制条件下当天生效 */
+  const staffBeforeResign = hgg.hr.staff.length;
   HR.debugResign(true);
   HR.tickDay(hgg, hrDay + 1);
-  check('辞呈当天生效且不留人', hgg.hr.staff.length === 0 && hgg.hr.stats.resigned === 10,
-    'left=' + hgg.hr.staff.length);
+  check('辞呈当天生效且不留人', hgg.hr.staff.length === 0 && hgg.hr.stats.resigned === staffBeforeResign,
+    'left=' + hgg.hr.staff.length + ' resigned=' + hgg.hr.stats.resigned);
   HR.debugResign(null);
   /* 日成本与账目 */
   hgg.hr = { migrated: true }; HR.normalize(hgg);
