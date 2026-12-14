@@ -1258,7 +1258,8 @@ async function req(p, opt) {
   check('行政页含职能部门、人才市场与合同入口',
     viewsSrcLocal.includes('总部职能部门') && /data-act="office-market"/.test(viewsSrcLocal)
     && /UI\.openTalentMarket/.test(viewsSrcLocal) && /UI\.openOfficePerson/.test(viewsSrcLocal)
-    && viewsSrcLocal.includes('政治面貌按真实分布生成'), '');
+    /* v5.1.10：简历与人才市场不再展示政治面貌，数据仍在档案里但不占界面 */
+    && !viewsSrcLocal.includes('政治面貌'), '');
   check('事件分支接入职能部门', /case 'office-market'/.test(appSrcLocal)
     && /case 'office-person'/.test(appSrcLocal), '');
   check('游戏端加载职能部门脚本', html.includes('office_v5.1.2.js'), '');

@@ -1,7 +1,7 @@
 {
   "name": "airlines-projects-local",
   "productName": "Airlines Projects 本地学习版",
-  "version": "1.0.18",
+  "version": "1.0.19",
   "description": "Airlines Projects 游戏本地学习版：游戏前端 + 开发者面板 + 本地同步服务，可打包为 Windows exe",
   "main": "desktop/main.js",
   "author": "local-study-use",
@@ -17,7 +17,8 @@
     "start": "electron .",
     "build:win": "npm run icon && electron-builder --win --x64 --config builder.config.yml",
     "release:win": "npm run verify && npm run build:win && npm run verify:portable",
-    "verify:v519": "node scripts/test-v519-fixes.js"
+    "verify:v519": "node scripts/test-v519-fixes.js",
+    "verify:pack": "node scripts/test-save-pack.js"
   },
   "devDependencies": {
     "electron": "30.5.1",
