@@ -10,6 +10,7 @@
   "scripts": {
     "verify": "node scripts/verify.js",
     "verify:mods": "node scripts/test-mod-l5.js",
+    "verify:hr": "node scripts/test-hr-fix.js",
     "verify:portable": "node scripts/smoke-portable.js",
     "dev": "node scripts/dev.js",
     "icon": "node scripts/make-icon.js",

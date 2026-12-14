@@ -521,7 +521,8 @@ async function req(p, opt) {
   const hrSrc = fs.readFileSync(path.join(root, 'game/js/game/hr_v5.1.2.js'), 'utf8');
   let hrDay = 30;
   const hgg = { cash: 2e9, rep: 50, fleet: [{ type: 'A320' }, { type: 'A320' }, { type: 'B738' }],
-    hr: null, airline: { name: '人事自测', code: 'HR' } };
+    /* migrated:true 让 v5.1.8 迁移桥跳过，保持本组「空册招聘」用例的原语义 */
+    hr: { migrated: true }, airline: { name: '人事自测', code: 'HR' } };
   const hbx = { console, Math, Date, Object, Array, JSON, String, Number, isFinite,
     U: { money: n => 'Y' + Math.round(n) } };
   hbx.window = hbx; vm.createContext(hbx);
@@ -653,7 +654,7 @@ async function req(p, opt) {
     'left=' + hgg.hr.staff.length);
   HR.debugResign(null);
   /* 日成本与账目 */
-  hgg.hr = null; HR.normalize(hgg);
+  hgg.hr = { migrated: true }; HR.normalize(hgg);
   check('空编制不产生人力成本', HR.dailyCost(hgg) === 0 && HR.monthly() === 0, '');
   const h3 = HR.hire({ channel: 'social', role: 'pilot', post: 2 });
   const expectDaily = Math.round((h3.person.salary * (1 + HR.list()[0].benefitRate)) / 30);
@@ -685,7 +686,7 @@ async function req(p, opt) {
   HR.debugResign(null);
 
   /* 排班：没人就停飞，缺一档按比例砍班次 */
-  const gate = { cash: 9e9, rep: 50, fleet: [{ type: 'A320' }], hr: null };
+  const gate = { cash: 9e9, rep: 50, fleet: [{ type: 'A320' }], hr: { migrated: true } };
   hbx.State.G = gate;
   check('空编制机型可派比例为 0', HR.dispatchRatio('A320') === 0, 'r=' + HR.dispatchRatio('A320'));
   check('停飞机型清单覆盖在飞机型', HR.grounded().length === 1 && HR.grounded()[0].type === 'A320', '');
@@ -1118,7 +1119,8 @@ async function req(p, opt) {
     const g = { cash: o.cash == null ? 1e9 : o.cash, rep: 60, createdAt: 1,
       airline: { name: '职能自测', code: 'OF' }, hour: (day - 1) * 24 + 6,
       fleet: o.fleet || [{ type: 'A320' }], routes: [{ id: 'R1' }],
-      hr: null, office: null, tax: null, seq: { ac: 1, route: 1 },
+      /* migrated:true 屏蔽 v5.1.8 迁移桥，保持这些单元测试的空册语义 */
+      hr: { migrated: true }, office: null, tax: null, seq: { ac: 1, route: 1 },
       finance: { daily: Array.from({ length: 30 }, () => ({ rev: 1000000, cost: 600000 })) },
       stats: {} };
     const ctx = { console, Math, Date, Object, Array, JSON, String, Number, isFinite,
@@ -1354,6 +1356,12 @@ async function req(p, opt) {
   check('示例 mod 含 L4/L5 能力',
     fs.existsSync(path.join(root, 'examples/mods/mini-econ/system.js'))
     && /"system"/.test(fs.readFileSync(path.join(root, 'examples/mods/mini-econ/manifest.json'), 'utf8')), '');
+  check('v5.1.8 老存档迁移桥已接入',
+    /function migrateLegacy/.test(hrSrc) && /migrateLegacy\(g,s\)/.test(hrSrc)
+    && /s\.migrated/.test(hrSrc), '');
+  check('v5.1.8 候选人市场已接入',
+    /H\.candidates=function/.test(hrSrc) && /H\.refreshCandidates/.test(hrSrc)
+    && /opt\.candidate/.test(hrSrc), '');
 
   console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');
   server.close();
