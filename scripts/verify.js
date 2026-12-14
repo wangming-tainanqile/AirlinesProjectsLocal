@@ -1363,6 +1363,26 @@ async function req(p, opt) {
     /H\.candidates=function/.test(hrSrc) && /H\.refreshCandidates/.test(hrSrc)
     && /opt\.candidate/.test(hrSrc), '');
 
+  /* v5.1.9：姓名分布 / 人才市场补录 / 反垄断（完整运行时测试见 npm run verify:v519） */
+  const utilV9Src = fs.readFileSync(path.join(root, 'game/js/core/util_v5.1.2.js'), 'utf8');
+  const officeV9Src = fs.readFileSync(path.join(root, 'game/js/game/office_v5.1.2.js'), 'utf8');
+  const rivalsV9Src = fs.readFileSync(path.join(root, 'game/js/game/rivals_v5.1.2.js'), 'utf8');
+  const companyV9Src = fs.readFileSync(path.join(root, 'game/js/game/company_v5.1.2.js'), 'utf8');
+  check('v5.1.9 人名支持双字名与复姓',
+    /U\.personName\s*=/.test(utilV9Src) && /COMPOUND/.test(utilV9Src) && /GIVEN2/.test(utilV9Src)
+    && /U\.personName/.test(officeV9Src) && /U\.personName/.test(hrSrc), '');
+  check('v5.1.9 人才市场中途解锁自动补录',
+    /function supplementDept/.test(officeV9Src) && /O\.supplementMarket=function/.test(officeV9Src)
+    && /supplementDept\(m,d\.key/.test(officeV9Src), '');
+  check('v5.1.9 竞争对手扩到 8–12 家',
+    /MAXR=14/.test(rivalsV9Src) && /var n=8\+Math\.round/.test(rivalsV9Src)
+    && /R\.share=function/.test(rivalsV9Src) && /R\.ANTI=/.test(rivalsV9Src), '');
+  check('v5.1.9 收购接入反垄断申报闸门',
+    /C\.antitrustInfo=function/.test(companyV9Src) && /needReview/.test(companyV9Src)
+    && /blockUntil/.test(companyV9Src) && /法务部/.test(companyV9Src), '');
+  check('v5.1.9 竞争页展示反垄断状态',
+    /反垄断审查/.test(viewsSrc) && /座位份额/.test(viewsSrc) && /需法务部/.test(viewsSrc), '');
+
   console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');
   server.close();
   fs.rmSync(tmp, { recursive: true, force: true });
