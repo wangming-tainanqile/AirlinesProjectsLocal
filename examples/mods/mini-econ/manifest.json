@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "mini-econ",
+  "name": "迷你经济学（L4/L5 示例）",
+  "version": "1.0.0",
+  "author": "Mod 开发手册示例",
+  "description": "演示声明式研究项、声明式 UI 页与可信系统脚本：一个会逐日结算、影响开线预估的原创玩法。",
+  "gameVersion": "5.1.7",
+  "content": "content.json",
+  "system": "system.js",
+  "permissions": ["system", "save:read", "save:write", "log", "config"]
+}

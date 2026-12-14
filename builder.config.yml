@@ -1,0 +1,22 @@
+appId: com.local.airlinesprojects.study
+productName: Airlines Projects 本地学习版
+artifactName: AirlinesProjectsLocal-${version}-x64.exe
+directories:
+  # 独立输出目录：避免 electron-builder 重建 dist 时碰到玩家在 dist/.Airlines 的活跃存档
+  output: dist_pkg
+  app: .
+files:
+  - desktop/**/*
+  - backend/**/*
+  - game/**/*
+  - devtools/**/*
+  - package.json
+asar: true
+win:
+  icon: desktop/icon256.png
+  target:
+    - target: portable
+      arch:
+        - x64
+  requestedExecutionLevel: asInvoker
+compression: normal

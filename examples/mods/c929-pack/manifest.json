@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "c929-pack",
+  "name": "国产宽体包（示例 mod）",
+  "version": "1.0.0",
+  "author": "Airlines Projects 本地学习版",
+  "description": "示例 mod：往机型目录里加两架国产宽体（C929 / C939）。复制到 .Airlines/mods/ 下，重扫即生效，不用改游戏代码。",
+  "enabled": true,
+  "gameVersion": "5.1.2",
+  "aircraft": "aircraft.json"
+}

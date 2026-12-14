@@ -1,0 +1,84 @@
+{
+  "facilities": [
+    {
+      "id": "transferHall",
+      "name": "中转厅",
+      "desc": "把两个航班的旅客接到同一屋檐下。中转衔接越顺，从这里出发的航线就越有人坐。",
+      "uniquePerHub": true,
+      "levels": [
+        {
+          "cost": 320000000,
+          "upkeep": 600000,
+          "effects": {
+            "dem": 0.06
+          }
+        },
+        {
+          "cost": 650000000,
+          "upkeep": 950000,
+          "effects": {
+            "dem": 0.13,
+            "q": 0.01
+          }
+        },
+        {
+          "cost": 1100000000,
+          "upkeep": 1400000,
+          "effects": {
+            "dem": 0.22,
+            "q": 0.02,
+            "repPerDay": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "peopleMover",
+      "name": "场内捷运",
+      "desc": "航站楼之间的捷运线。省掉的是中转旅客的步行时间，换来的是他们愿意选你。",
+      "uniquePerHub": true,
+      "levels": [
+        {
+          "cost": 210000000,
+          "upkeep": 420000,
+          "effects": {
+            "dem": 0.03,
+            "q": 0.02
+          }
+        },
+        {
+          "cost": 440000000,
+          "upkeep": 700000,
+          "effects": {
+            "dem": 0.06,
+            "q": 0.045,
+            "repPerDay": 0.01
+          }
+        }
+      ]
+    },
+    {
+      "id": "transferLounge",
+      "name": "贵宾中转廊",
+      "desc": "给转机的高价值旅客一个落脚点。不谈客流，谈票价。",
+      "uniquePerHub": true,
+      "levels": [
+        {
+          "cost": 160000000,
+          "upkeep": 330000,
+          "effects": {
+            "fare": 0.04
+          }
+        },
+        {
+          "cost": 380000000,
+          "upkeep": 580000,
+          "effects": {
+            "fare": 0.09,
+            "q": 0.01
+          }
+        }
+      ]
+    }
+  ]
+}

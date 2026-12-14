@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>mod 机型预览 · c929-pack</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 28px 32px 48px; background: #0d1622; color: #dfe7ef;
+    font: 14px/1.65 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 6px; letter-spacing: .3px; }
+  p.lead { color: #8fa3b8; margin: 0 0 24px; }
+  code { background: #16273a; padding: 1px 6px; border-radius: 4px; color: #c9d8e6; }
+  .grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); }
+  .card { background: linear-gradient(180deg, #16273a, #101d2c); border: 1px solid #24384d;
+    border-radius: 12px; padding: 16px 18px 12px; }
+  .card h2 { font-size: 15px; margin: 0 0 8px; color: #eaf2fa; }
+  .card h2 small { color: #7d93a9; font-weight: 400; margin-left: 6px; }
+  .card svg { width: 100%; height: auto; display: block; }
+  .meta { color: #93a9bf; font-size: 12.5px; margin: 10px 0 0; font-variant-numeric: tabular-nums; }
+  .bad { color: #ff9b9b; }
+</style>
+</head>
+<body>
+<h1>mod 机型预览</h1>
+<p class="lead">
+  这个页面由 mod 自带，用来确认新机型的比例、机头与发动机造型是否正常（不加载游戏主循环）。<br>
+  数据来自 <code>/api/catalog</code> 的运行时结果 —— 也就是说，能在这里看见就说明 mod 已经被后端合并进来了。
+</p>
+<div class="grid" id="grid"></div>
+
+<script src="/game/js/core/util_v5.1.2.js"></script>
+<script src="/game/js/data/aircraft_v5.1.2.js"></script>
+<script src="/game/js/render/aircraft_v5.1.2.js"></script>
+<script src="/game/js/render/livery_v5.1.2.js"></script>
+<script>
+(async function () {
+  var grid = document.getElementById('grid');
+
+  /* 用后端运行时目录覆盖原版数据：跟 bridge.applyCatalog 的做法一致，
+     这样 mod 机型（source: mod:<id>）才进得了 AIRCRAFT / AC_ART */
+  var cat = await (await fetch('/api/catalog')).json();
+  window.AIRCRAFT = cat.aircraft || [];
+  window.AC_ART = cat.art || {};
+  window.AC_BY_ID = {};
+  window.AIRCRAFT.forEach(function (a) { window.AC_BY_ID[a.id] = a; });
+  if (typeof window.AC_ALIAS === 'function') window.AC_ALIAS();
+  window.__AC_CI = null; window.__AC_CI_SRC = null;
+
+  var mine = await (await fetch('./aircraft.json')).json();
+  if (!Array.isArray(mine) || !mine.length) {
+    grid.innerHTML = '<p class="bad">aircraft.json 里没有机型。</p>';
+    return;
+  }
+
+  mine.forEach(function (m) {
+    var t = (typeof window.AC_GET === 'function') ? window.AC_GET(m.id)
+      : window.AIRCRAFT.filter(function (a) { return a.id === m.id; })[0];
+    var lv = Livery.base();
+    lv.title = ''; lv.showTitle = false;
+    var card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = '<h2>' + m.id + '<small>' + (m.name || '') + '</small></h2>' +
+      (t ? ACRender.render(m.id, lv, {}) : '<p class="bad">目录里查不到 ' + m.id + '，mod 可能没被加载。</p>') +
+      (t ? '<p class="meta">座位 ' + t.seats + ' · 航程 ' + t.range + ' km · 机长 ' + t.len +
+        ' m · 机径 ' + t.dia + ' m · 类别 ' + t.cat + ' · 来源 ' + (t.source || 'base') + '</p>' : '');
+    grid.appendChild(card);
+  });
+})().catch(function (e) {
+  document.getElementById('grid').innerHTML = '<p class="bad">加载失败：' + e.message + '</p>';
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+:root{--bg:#0f1620;--panel:#18222f;--panel2:#1e2b3a;--line:#2b3a4b;--txt:#dbe6f0;--muted:#8ba0b4;--accent:#4ea1ff;--good:#43c08a;--bad:#ff6b6b;--warn:#e8b45c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+.top{height:54px;display:flex;align-items:center;gap:18px;padding:0 18px;background:var(--panel);border-bottom:1px solid var(--line)}
+.brand{font-weight:700;font-size:16px;letter-spacing:.5px}.brand span{font-size:10px;color:var(--muted);font-weight:500;letter-spacing:1px;margin-left:6px}
+.status{display:flex;align-items:center;gap:7px;color:var(--muted)}.status i{width:8px;height:8px;border-radius:50%;background:var(--warn)}.status.on i{background:var(--good)}
+.meta{color:var(--muted)}.meta b{color:var(--txt)}
+.actions{margin-left:auto;display:flex;gap:8px}
+button,select,input{font:inherit;color:var(--txt);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 10px;outline:none}
+button{cursor:pointer}button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#08121e;font-weight:700}
+button.danger{background:transparent;border-color:#733;color:var(--bad)}button.danger-outline{border-color:#733;color:var(--bad)}
+.tabs{display:flex;gap:4px;padding:10px 18px 0;background:var(--bg)}
+.tab{background:transparent;border:1px solid transparent;border-bottom:none;border-radius:6px 6px 0 0;color:var(--muted)}
+.tab.active{background:var(--panel);color:var(--txt);border-color:var(--line)}
+main{padding:0 18px 24px}
+.panel{display:none;background:var(--panel);border:1px solid var(--line);border-top:0;border-radius:0 0 8px 8px;padding:14px}
+.panel.active{display:block}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.toolbar input{flex:1;min-width:180px}
+.hint-inline,.hint{color:var(--muted);font-size:12px}
+.hint{margin-top:12px;line-height:1.7}
+code{background:var(--panel2);padding:1px 5px;border-radius:4px}
+.table-wrap{overflow:auto;max-height:calc(100vh - 250px);border:1px solid var(--line);border-radius:6px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{position:sticky;top:0;background:var(--panel2);color:var(--muted);font-weight:600;z-index:1}
+tr:hover td{background:#1b2735}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+.row-act{display:flex;gap:6px}.row-act button{padding:3px 8px;font-size:12px}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(520px,96vw);background:var(--panel);border-left:1px solid var(--line);box-shadow:-12px 0 40px #0007;display:flex;flex-direction:column;z-index:20}
+.hidden{display:none!important}
+.drawer-head{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line)}
+.drawer-head button{font-size:20px;line-height:1;padding:2px 9px}
+.drawer-body{overflow:auto;padding:14px 16px;flex:1}
+.drawer-foot{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.grid label.wide{grid-column:span 2}
+.grid input,.grid select,.grid textarea{width:100%}
+.grid textarea{min-height:64px;resize:vertical}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px}
+.card h3{margin:0 0 8px;font-size:15px}.card p{margin:3px 0;color:var(--muted);font-size:12px}.card b{color:var(--txt)}
+.log{margin-top:14px;background:#0c131b;border:1px solid var(--line);border-radius:6px;height:260px;overflow:auto;padding:10px;font:12px/1.7 Consolas,monospace;color:#9fb6cb}
+.log div{border-bottom:1px solid #1b2836;padding:2px 0}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--accent);padding:10px 18px;border-radius:8px;z-index:50;box-shadow:0 8px 30px #0008}

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>迷你经济学 · mod 预览</title>
+<style>body{font:14px/1.6 system-ui,sans-serif;max-width:640px;margin:32px auto;padding:0 16px;color:#222}
+h1{font-size:20px}h2{font-size:15px;margin-top:24px}code,pre{background:#f4f4f4;padding:2px 6px;border-radius:4px}
+pre{padding:12px;overflow:auto}.tag{background:#e8f0fe;color:#1a56c4;padding:2px 8px;border-radius:10px;font-size:12px}</style>
+</head><body>
+<h1>迷你经济学 <span class="tag">L4 + L5 示例</span></h1>
+<p>这个 mod 不新增飞机，而是演示如何让第三方 mod 实现「像经济学一样会逐日结算、影响玩法」的内容。它用到两层新能力：</p>
+<h2>L4 声明式（无需信任）</h2>
+<ul>
+<li><code>content.json → research[]</code>：往研究树追加「航线收益分析室」（三级）。</li>
+<li><code>content.json → ui[]</code>：在侧栏注册「收益分析」页面，纯文本卡片，不含 HTML/脚本。</li>
+</ul>
+<h2>L5 系统脚本（需玩家点信任）</h2>
+<ul>
+<li><code>system.js</code> 声明 <code>system</code> 权限，玩家信任后在主线程受控运行。</li>
+<li><code>api.onCost</code> 按研究等级加分析师工资；<code>api.onDay</code> 逐日产出市场情报。</li>
+<li><code>api.onRoute</code> 修正开线预估；<code>api.onMonth</code> 出月度简报。</li>
+</ul>
+<h2>安全边界</h2>
+<p>脚本拿不到 window / document / 网络，只能走受控 api 读写自己的存档格；每次钩子调用前拍快照，出错自动回滚，写不死玩家存档。卸载这个 mod 后研究项与页面一并消失，<code>modData</code> 里的情报数据保留，重装回来还在。</p>
+</body></html>

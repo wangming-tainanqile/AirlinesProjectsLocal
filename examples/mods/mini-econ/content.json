@@ -1,0 +1,34 @@
+{
+  "research": [
+    {
+      "id": "mecon_analytics",
+      "cat": "econ",
+      "name": "航线收益分析室",
+      "cost": 120,
+      "icon": "chart",
+      "tone": "blue",
+      "desc": "L4 声明式研究项：解锁后开启逐日市场情报与开线预估修正。共三级，等级越高，预估越准、情报产出越多。这是 mod 追加到研究树的项，不需要信任脚本就能研究。",
+      "req": [],
+      "eff": { "econ": 1 },
+      "levels": [
+        { "name": "数据分析组", "cost": 120, "desc": "开线预估利润 +4%，每日情报 +1。" },
+        { "name": "收益管理室", "cost": 180, "desc": "开线预估利润 +8%，每日情报 +2。" },
+        { "name": "首席分析师办公室", "cost": 260, "desc": "开线预估利润 +12%，每日情报 +3。" }
+      ]
+    }
+  ],
+  "ui": [
+    {
+      "id": "miniecon",
+      "name": "收益分析",
+      "icon": "chart",
+      "tone": "blue",
+      "blocks": [
+        { "kind": "title", "title": "迷你经济学 · 玩法演示" },
+        { "kind": "note", "title": "这是什么", "text": "这个页面由 mod 的 content.json 声明式注册，不含任何 HTML 与脚本，升级游戏也不会把它画崩。动态数值由 system.js 在运行期写入。" },
+        { "kind": "value", "key": "intel", "title": "累计市场情报", "value": "见系统脚本" },
+        { "kind": "note", "title": "怎么玩", "text": "先在研究页完成「航线收益分析室」，再信任这个 mod 的系统脚本。之后每天会自动产出情报、计入分析师工资，并微调开线预估。" }
+      ]
+    }
+  ]
+}

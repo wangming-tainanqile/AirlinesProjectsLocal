@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 2,
+  "id": "hub-transfer",
+  "name": "枢纽与中转",
+  "version": "1.0.0",
+  "author": "示例 mod",
+  "description": "在你的基地机场建中转设施：中转厅、场内捷运、贵宾中转廊。中转做得越好，从这里出发的航线客流与票价越高，但每天要付维护费。",
+  "content": "content.json",
+  "script": "script.js",
+  "permissions": ["save:read", "save:write", "log", "toast"]
+}
