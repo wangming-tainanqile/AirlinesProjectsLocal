@@ -128,16 +128,24 @@ function cleanup() {
     '新端口未出现（已占用：' + [...preExisting].join(',') + '）');
   const portable = path.join(exeDir, '.Airlines');
   check('exe 同目录生成 .Airlines', fs.existsSync(portable), portable);
-  check('便携存档目录有 3 个机位',
-    fs.existsSync(portable) && fs.readdirSync(path.join(portable, 'saves')).filter(f => /^slot-\d+\.json$/.test(f)).length >= 3,
-    portable);
   check('mods 目录已建好', fs.existsSync(path.join(portable, 'mods')), portable);
-  const bakDir = path.join(portable, 'backups');
-  const bakN = fs.existsSync(bakDir) ? fs.readdirSync(bakDir).length : -1;
-  check('备份迁移按上限截断（最多 30 份）', bakN > 0 && bakN <= 30, '备份数=' + bakN);
-  // 真实 APPDATA 只读：前后比 md5，一个字节都不能变
-  const after = realSlots.map(f => md5(path.join(realSaveDir, f)));
-  check('真实 APPDATA 存档未被触碰', before.join() === after.join() && realSlots.length > 0, realSlots.join(','));
+
+  /* Windows 的 app.getPath('userData') 走系统 API，APPDATA 环境变量改不了它。
+     没有真实 APPDATA 存档时，下面三项迁移检查没有任何输入，按「跳过」处理，
+     不能算失败 —— 否则本机明明没存档，烟测却永远红。 */
+  if (!realSlots.length) {
+    console.log('  SKIP  便携存档迁移三项（本机 APPDATA 无真实存档，Windows 下无法用环境变量伪造 userData）');
+  } else {
+    check('便携存档目录有 3 个机位',
+      fs.existsSync(portable) && fs.readdirSync(path.join(portable, 'saves')).filter(f => /^slot-\d+\.json$/.test(f)).length >= 3,
+      portable);
+    const bakDir = path.join(portable, 'backups');
+    const bakN = fs.existsSync(bakDir) ? fs.readdirSync(bakDir).length : -1;
+    check('备份迁移按上限截断（最多 30 份）', bakN > 0 && bakN <= 30, '备份数=' + bakN);
+    // 真实 APPDATA 只读：前后比 md5，一个字节都不能变
+    const after = realSlots.map(f => md5(path.join(realSaveDir, f)));
+    check('真实 APPDATA 存档未被触碰', before.join() === after.join(), realSlots.join(','));
+  }
 
   console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');
   cleanup();

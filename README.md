@@ -77,6 +77,7 @@
 npm install
 npm run verify        # 端到端自检（会读取 game/ 下的源码，需先自备 game/；用临时目录，不碰真实存档）
 npm run verify:mods   # Mod 运行时自检，不依赖 game/，可直接运行
+npm run verify:hr     # 老存档机组迁移与候选人招聘回归测试，不依赖 game/
 ```
 
 ### 2. 浏览器模式
