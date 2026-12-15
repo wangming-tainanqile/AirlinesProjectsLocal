@@ -67,6 +67,21 @@ function makeHR(opts) {
   const vals = [window, window.State, window.Research, window.RESEARCH_BY_ID, window.AC_GET,
     window.AC_BY_ID, window.WELFARE_RULES, window.U, console, Math, Date, JSON];
   run(load('game/js/game/hr_v5.1.2.js'), keys, vals);
+  /* v1.0.35：人事部是总部第四个职能部门，自动招聘由人事部在岗产能驱动 */
+  const hrDeptStaff = opts.hrDeptStaff == null ? 2 : opts.hrDeptStaff;
+  const hrDeptPower = opts.hrDeptPower == null ? 1 : opts.hrDeptPower;
+  const officeGap = opts.officeGap || { econ: 0, fin: 0, legal: 0, hr: 0 };
+  window.Office = {
+    staffOf: (dept) => (dept === 'hr' && hrDeptStaff > 0)
+      ? Array.from({ length: hrDeptStaff }, () => ({})) : [],
+    power: (dept) => dept === 'hr' ? hrDeptPower : 0,
+    depts: () => [{ key: 'hr', unlocked: true, need: 8, cap: 14 },
+      { key: 'econ', unlocked: true, need: 5, cap: 9 },
+      { key: 'fin', unlocked: true, need: 5, cap: 9 },
+      { key: 'legal', unlocked: true, need: 5, cap: 9 }],
+    autoDeficit: () => Object.assign({}, officeGap),
+    autoHire: () => ({ ok: false, msg: '本月人才市场暂无合适简历' })
+  };
   return { g, window, HR: window.HR, stateLog, w0 };
 }
 
@@ -81,7 +96,10 @@ function makeReport(base) {
       { key: 'econ', name: '经济部', unlocked: true, head: 2, cap: 5, power: 1.4, monthly: 56000 },
       { key: 'fin', name: '财务部', unlocked: true, head: 1, cap: 4, power: 1.1, monthly: 18000 },
       { key: 'legal', name: '法务部', unlocked: false, head: 0, cap: 0, power: 0, monthly: 0 }
-    ], forecastMul: 0.83 })
+    ], forecastMul: 0.83 }),
+    staffOf: (dept) => dept === 'hr' ? [{}, {}] : [],
+    power: (dept) => dept === 'hr' ? 1 : 0,
+    depts: () => [{ key: 'hr', unlocked: true, need: 8, cap: 14 }]
   };
   w.Legal = { unlocked: () => true, totals: () => ({ handled: 7, exposed: 1, cost: 900000 }), winRate: () => 78 };
   w.Union = { unlocked: () => true, summary: () => ({ established: true, name: '测试工会',
@@ -137,6 +155,43 @@ ok('解锁后按缺口自动补基层机组（默认 Lv.1 每月 1 人）', () =
   assert(e.g.hr.stats.autoHired === 1, 'stats.autoHired 记为 1');
   assert(e.g.cash < before, '招聘费应扣现金');
   assert(e.g.hr.staff[0].post === 0 && e.g.hr.staff[0].channel === 'campus', '从学员档、应届渠道入职');
+});
+ok('人事部无人在岗时自动招聘不生效，招人后才生效', () => {
+  const e = makeHR({ hrAutoLevel: 2, hrDeptStaff: 0 });
+  e.g.hr = { migrated: true, staff: [], seq: 0, stats: {} };
+  e.HR.normalize(e.g);
+  const r0 = e.HR.autoRecruit(e.g, 60);
+  assert(!r0.ok && /无人在岗/.test(r0.skipped), '应提示无人在岗: ' + r0.skipped);
+  assert(e.g.hr.staff.length === 0, '不应招人');
+  assert(e.HR.autoPolicy().active === false && e.HR.autoPolicy().quota === 0, '无人在岗时自动名额应为 0');
+  assert(e.g.hr.autoLastMonth !== 2, '未执行不应占用当月标记');
+  e.window.Office.staffOf = (dept) => dept === 'hr' ? [{}, {}] : [];
+  e.window.Office.power = (dept) => dept === 'hr' ? 1 : 0;
+  const r1 = e.HR.autoRecruit(e.g, 60);
+  assert(r1.ok && r1.total === 2, '招到人事部人员后应能补 2 人: ' + JSON.stringify(r1).slice(0, 160));
+  assert(e.g.hr.staff.length === 2, '花名册应 2 人');
+});
+ok('人事部产能把每月名额放大（封顶 ×2）', () => {
+  const e = makeHR({ hrAutoLevel: 3, hrDeptPower: 2,
+    fleet: [{ type: 'A320neo' }, { type: 'C909' }] });
+  e.g.hr = { migrated: true, staff: [], seq: 0, stats: {} };
+  e.HR.normalize(e.g);
+  const ap = e.HR.autoPolicy();
+  assert(ap.baseQuota === 3 && ap.quota === 6, '基准 3 × 产能 2 应为 6: ' + JSON.stringify(ap));
+  const r = e.HR.autoRecruit(e.g, 60);
+  assert(r.ok && r.total === 6 && r.quota === 6, '应招 6 人: ' + JSON.stringify({ total: r.total, quota: r.quota }));
+});
+ok('机组缺口按在役机型计，不按机头数重复', () => {
+  const one = makeHR({ fleet: [{ type: 'A320neo' }, { type: 'A320neo' }, { type: 'A320neo' }] });
+  one.g.hr = { migrated: true, staff: [], seq: 0, stats: {} };
+  one.HR.normalize(one.g);
+  const d1 = one.HR.autoDeficit(one.g);
+  assert(d1.pilot === 2 && d1.cabin === 2 && d1.maint === 1, '单机型 3 架应只需 2/2/1: ' + JSON.stringify(d1));
+  const two = makeHR({ fleet: [{ type: 'A320neo' }, { type: 'C909' }] });
+  two.g.hr = { migrated: true, staff: [], seq: 0, stats: {} };
+  two.HR.normalize(two.g);
+  const d2 = two.HR.autoDeficit(two.g);
+  assert(d2.pilot === 4 && d2.cabin === 4 && d2.maint === 2, '两机型应需 4/4/2: ' + JSON.stringify(d2));
 });
 ok('同一月重复触发不再招人（去重）', () => {
   const e = makeHR({ hrAutoLevel: 3 });

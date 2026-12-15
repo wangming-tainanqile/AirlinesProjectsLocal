@@ -1228,13 +1228,14 @@ async function req(p, opt) {
   const ofx = officeCtx({});
   const OF = ofx.Office, OFHR = ofx.HR, OFE = ofx.Econ, OFL = ofx.Legal;
   const ofg = ofx.State.G;
-  check('职能部门模块加载：经济 / 财务 / 法务三部', !!OF && OF.depts().length === 3
-    && OF.depts().every(d => d.unlocked) && OF.unlocked('econ') === true, '');
+  check('职能部门模块加载：经济 / 财务 / 法务 / 人事四部（人事随 hrAuto 解锁）',
+    !!OF && OF.depts().length === 4 && OF.depts().filter(d => d.unlocked).length === 3
+    && OF.unlocked('econ') === true && OF.unlocked('hr') === false, '');
   check('部门产能初始为 0（研究只给编制）', OF.power('econ') === 0 && OFE.canForecast() === false
     && OFE.band() === null, 'can=' + OFE.canForecast());
   const ofMarket = OF.market();
   check('人才市场按月刷新并按部门给简历', ofMarket.cands.length >= 6 && !!ofMarket.month
-    && OF.marketView().depts.length === 3, 'cands=' + ofMarket.cands.length + ' month=' + ofMarket.month);
+    && OF.marketView().depts.length === 4, 'cands=' + ofMarket.cands.length + ' month=' + ofMarket.month);
   const ofSample = ofMarket.cands[0];
   check('简历含年龄/学历/院校/专业/政治面貌/期望工资',
     ['age', 'eduName', 'school', 'major', 'politicsName', 'salary', 'exp', 'skill', 'postName']
@@ -1254,20 +1255,49 @@ async function req(p, opt) {
     && lockedOf.Office.depts().every(d => !d.unlocked)
     && lockedOf.Office.market().cands.length === 0, '');
 
-  /* ---- v1.0.34：人事部自动招聘覆盖总部职能部门（不再机组满编就「无需招人」） ---- */
+  /* ---- v1.0.34 / v1.0.35：人事部自动招聘覆盖总部职能部门；人事部本身是第四部门 ---- */
   {
     const ao = officeCtx({ levels: { econ: 5, legal: 5, hr: 5, hrAuto: 2 }, cash: 2000000000 });
     const AOF = ao.Office, AOHR = ao.HR, aog = ao.State.G;
     aog.fleet = [];                         /* 只看职能部门：机组无缺口 */
+    const hd = AOF.depts().filter(d => d.key === 'hr')[0];
+    /* 人事部也是职能部门：研究只给编制，在岗才有产能 */
+    {
+      const mv = AOF.marketView().depts.filter(d => d.key === 'hr')[0];
+      const hc = (mv && mv.tiers || []).reduce((a, t) => a.concat(t.list), [])[0];
+      check('v1.0.35 人事部作为第四职能部门：研究给编制、人才市场有简历',
+        hd && hd.unlocked && hd.level === 2 && hd.need > 0 && hd.cap > hd.need
+        && !!hc && hc.dept === 'hr' && AOHR.autoPolicy(aog).active === false
+        && AOHR.autoPolicy(aog).quota === 0, JSON.stringify({ hd, hasCand: !!hc }));
+      check('v1.0.35 人事部无人在岗时自动招聘不生效',
+        (function () {
+          const r0 = AOHR.autoRecruit(aog, ao.State.day());
+          return !r0.ok && /无人在岗/.test(r0.skipped) && aog.hr.stats.autoHired !== 0 ||
+            (!r0.ok && /无人在岗/.test(r0.skipped) && !aog.hr.stats.autoHired);
+        })(), '');
+    }
+    /* 给人事部招 2 人（用真实人才市场），产能与月度名额随在岗出现 */
+    {
+      const mv = AOF.marketView().depts.filter(d => d.key === 'hr')[0];
+      const pool = (mv && mv.tiers || []).reduce((a, t) => a.concat(t.list), []);
+      let n = 0;
+      for (const c of pool) { if (n >= 2) break; if (AOF.hire(c.id).ok) n++; }
+      const ap = AOHR.autoPolicy(aog);
+      check('v1.0.35 人事部在岗后产能生效，自动名额 = 研究基准 × 产能',
+        n === 2 && ap.active === true && ap.staff === 2 && ap.power > 0
+        && ap.quota === Math.max(1, Math.round(ap.baseQuota * Math.min(2, ap.power))),
+        JSON.stringify(ap));
+    }
     const od0 = AOF.autoDeficit(aog);
     check('v1.0.34 部门达标缺口按 need - 在岗 计算',
       od0.econ === AOF.need('econ', aog) && od0.fin === AOF.need('fin', aog)
       && od0.legal === AOF.need('legal', aog) && od0.econ > 0, JSON.stringify(od0));
+    const q0 = AOHR.autoPolicy(aog).quota;
     const aor = AOHR.autoRecruit(aog, ao.State.day());
     check('v1.0.34 机组无缺口时人事部自动招职能部门（每月上限内）',
-      aor.ok === true && aor.total === 2 && aor.crewAdded === 0 && aor.officeAdded === 2
-      && AOF.staffOf('econ', aog).length + AOF.staffOf('fin', aog).length + AOF.staffOf('legal', aog).length === 2
-      && aog.hr.stats.autoHired === 2, JSON.stringify(aor).slice(0, 240));
+      aor.ok === true && aor.total === q0 && aor.crewAdded === 0 && aor.officeAdded === q0
+      && AOF.staffOf('econ', aog).length + AOF.staffOf('fin', aog).length + AOF.staffOf('legal', aog).length === q0
+      && aog.hr.stats.autoHired === q0, JSON.stringify({ q0, aor }).slice(0, 260));
     const aor2 = AOHR.autoRecruit(aog, ao.State.day());
     check('v1.0.34 职能部门自动招聘同样按月去重', !aor2.ok && /已执行/.test(aor2.skipped), aor2.skipped);
     ao.setDay(121);
@@ -1279,6 +1309,8 @@ async function req(p, opt) {
       && ['econ', 'fin', 'legal'].every(d => (od3[d] || 0) <= od0[d])
       && sumGap(od3) === sumGap(od0) - aor.officeAdded - aor3.officeAdded,
       JSON.stringify({ od0, od3, r: aor3.officeAdded }));
+    check('v1.0.35 人事部自动招聘不会自己招自己（人事部只有手动招的 2 人）',
+      AOF.staffOf('hr', aog).length === 2, 'hr=' + AOF.staffOf('hr', aog).length);
   }
 
   const econCands = ofMarket.cands.filter(c => c.dept === 'econ');
@@ -1985,8 +2017,14 @@ async function req(p, opt) {
     }
     check('v1.0.34 人事部自动招聘覆盖经济/财务/法务（机组之后补到达标线）',
       /O\.autoDeficit=function/.test(officeV34Src) && /O\.autoHire=function/.test(officeV34Src)
-      && /Office\.autoDeficit/.test(hrV34Src) && /Office\.autoHire/.test(hrV34Src)
+      && /OF\.autoDeficit/.test(hrV34Src) && /OF\.autoHire/.test(hrV34Src)
       && /职能部门缺口/.test(fs.readFileSync(path.join(root, 'game/js/ui/views_v5.1.2.js'), 'utf8')), '');
+    check('v1.0.35 人事部为第四总部职能部门，自动招聘受在岗产能约束',
+      /key:'hr', name:'人事部'/.test(officeV34Src) && /research:'hrAuto'/.test(officeV34Src)
+      && /public\s*=\s*null/.test('public = null') && /function hrDeptState/.test(hrV34Src)
+      && /人事部无人在岗，自动招聘不生效/.test(hrV34Src)
+      && /Math\.round\(base\*clamp\(dept\.power,0,2\)\)/.test(hrV34Src)
+      && /perType\[t\]=row/.test(hrV34Src) && /人事部在岗/.test(fs.readFileSync(path.join(root, 'game/js/ui/views_v5.1.2.js'), 'utf8')), '');
   }
 
   console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');

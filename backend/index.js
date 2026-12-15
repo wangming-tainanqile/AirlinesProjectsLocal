@@ -205,7 +205,7 @@ function personnelReport(d){
   const hr = (d && d.hr) || {}, off = (d && d.office) || {}, tax = (d && d.tax) || {};
   const crew = Array.isArray(hr.staff) ? hr.staff : [];
   const office = Array.isArray(off.staff) ? off.staff : [];
-  const byDept = { econ:0, fin:0, legal:0 };
+  const byDept = { econ:0, fin:0, legal:0, hr:0 };
   office.forEach(p => { if(p && byDept[p.dept] != null) byDept[p.dept]++; });
   const contracts = { expired:0, due:0, probation:0 };
   crew.concat(office).forEach(p => {
@@ -228,7 +228,10 @@ function personnelReport(d){
       const lv = researchLv(d, 'hrAuto');
       const st = (d.hr && d.hr.stats) || {};
       const QUOTA = [0,1,2,3,4,5][Math.min(5, Math.max(0, lv))] || 0;
-      return { unlocked: lv > 0, level: lv, quota: QUOTA,
+      const deptStaff = office.filter(p => p && p.dept === 'hr').length;
+      const active = lv > 0 && deptStaff > 0;
+      return { unlocked: lv > 0, level: lv, baseQuota: QUOTA,
+        quota: active ? QUOTA : 0, active, deptStaff,
         hired: Math.round(Number(st.autoHired) || 0),
         lastMonth: Number(d.hr && d.hr.autoLastMonth) || -1 };
     })(),
