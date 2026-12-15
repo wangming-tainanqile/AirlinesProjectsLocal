@@ -1750,6 +1750,13 @@ async function req(p, opt) {
     /\.view:not\(\.hidden\)\{animation:viewIn/.test(cssSrcV28)
     && /#view-map:not\(\.hidden\)\{animation:mapViewIn/.test(cssSrcV28)
     && /@keyframes viewIn/.test(cssSrcV28), '');
+  check('v1.0.29 左侧栏果冻 Q 弹动画与点击触发',
+    /@keyframes railPop/.test(cssSrcV28) && /@keyframes railIcPop/.test(cssSrcV28)
+    && /@keyframes railLblPop/.test(cssSrcV28) && /@keyframes railBarGrow/.test(cssSrcV28)
+    && /\.rail button\.pop\{animation:railPop/.test(cssSrcV28)
+    && /classList\.remove\('pop'\)/.test(appSrcLocal)
+    && /void vb\.offsetWidth/.test(appSrcLocal)
+    && /classList\.add\('pop'\)/.test(appSrcLocal), '');
   check('v5.1.17 保险页面、人才市场与操作按钮',
     /UI\.renderInsure=function/.test(viewsSrc) && /UI\.openInsureMarket=function/.test(viewsSrc)
     && /insure:'renderInsure'/.test(viewsSrc) && /data-act="insure-policy"/.test(viewsSrc)

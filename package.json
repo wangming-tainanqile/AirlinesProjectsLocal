@@ -1,7 +1,7 @@
 {
   "name": "airlines-projects-local",
   "productName": "Airlines Projects 本地学习版",
-  "version": "1.0.28",
+  "version": "1.0.29",
   "description": "Airlines Projects 游戏本地学习版：游戏前端 + 开发者面板 + 本地同步服务，可打包为 Windows exe",
   "main": "desktop/main.js",
   "author": "local-study-use",
