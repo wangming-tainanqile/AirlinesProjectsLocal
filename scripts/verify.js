@@ -1988,6 +1988,92 @@ async function req(p, opt) {
       && /\.am-sw:disabled\{/.test(fs.readFileSync(path.join(root, 'game/css/app_v5.1.2.css'), 'utf8')), '');
   }
 
+  /* ---- v1.0.36：修复落地进厂当拍被强行派航班 / 残留 maintEnd ---- */
+  {
+    const simV36Src = fs.readFileSync(path.join(root, 'game/js/game/sim_v5.1.2.js'), 'utf8');
+    const stateV36Src = fs.readFileSync(path.join(root, 'game/js/game/state_v5.1.2.js'), 'utf8');
+    check('v1.0.36 模拟循环进厂后复查状态、dispatch 拒派检修机并清理残留 maintEnd',
+      /if\(!a\|\|a\.status==='maint'\) return false;/.test(simV36Src)
+      && /if\(a\.status==='maint'\) break;/.test(simV36Src)
+      && /if\(a\.status!=='maint'&&a\.maintEnd!=null\) a\.maintEnd=null;/.test(simV36Src)
+      && /if\(a\.status!=='maint'&&a\.maintEnd!=null\) a\.maintEnd=null;/.test(stateV36Src)
+      && /出厂后再改装/.test(stateV36Src) && /出厂后再调机/.test(stateV36Src), '');
+
+    function simCtx(accident){
+      const g = { hour: 10, cash: 1e8, rep: 50, airline: { name: '自测' }, fleet: [],
+        routes: [{ id: 'R1', from: 'A', to: 'B', dist: 1000, demand: 1000, intl: false, price: 1, svc: 2,
+          mature: 0.5, aircraft: ['A1'], op: 0, flights: 0, totalPax: 0, totalRev: 0, kind: 'pax' }],
+        stats: { flights: 0, pax: 0, revenue: 0, cost: 0, profit: 0, cancelled: 0, distance: 0 },
+        finance: { today: { rev: 0, cost: 0 }, daily: [], months: [], years: [] },
+        subs: [], settings: { speed: 1, autoMaint: { on: true, threshold: 80 } }, log: [], loans: [],
+        tutorial: { flags: {} }, achievements: [], research: { done: {} }, seq: { ac: 2 } };
+      const ctx = { console, Math, Date, Object, Array, JSON, String, Number, isFinite, parseInt, parseFloat,
+        U: { money: n => '¥' + Math.round(n), rand: (a, b) => a, clamp: (v, a, b) => v < a ? a : (v > b ? b : v),
+          yearOf: () => 2026, clockStr: () => '' },
+        AC_BY_ID: { T: { short: 'TST', range: 99999, lease: 1000, seats: 150, speed: 800, fuel: 3, price: 1e8 } },
+        State: { get G() { return g; }, routeById: id => g.routes.find(r => r.id === id),
+          flightsPerDay: () => 4, turnaroundFor: () => 0.5, depOffset: () => 0,
+          metrics: () => ({ pax: 100, cargo: 0, revenue: 120000, block: 5, lf: 0.7, cap: 150 }),
+          opCost: () => ({ total: 50000 }), svcOf: () => ({ rep: 0 }),
+          MATURE_CAP: 1.05, MATURE_0: 0.5, matureStep: 0.01,
+          log: msg => { g.log.push(msg); }, emit: () => {}, checkAchievements: () => {} } };
+      if (accident) ctx.Accident = accident;
+      ctx.window = ctx;
+      vm.createContext(ctx); vm.runInContext(simV36Src, ctx);
+      return { ctx, g };
+    }
+    const { ctx, g } = simCtx();
+    g.hour = 10;
+    const a = { uid: 'A1', type: 'T', status: 'flying', cond: 55, routeId: 'R1', nextDep: 0, spots: 0,
+      depCount: 1, depDay: 0, hours: 0, cycles: 0,
+      flight: { routeId: 'R1', dep: 4, arr: 9.5, dist: 1000, block: 5, stops: 0, pax: 100, cargo: 0,
+        rev: 120000, svc: 2, price: 1, dir: 'out', lf: 0.7 },
+      pendingMaint: { hours: 8, cost: 1, auto: true } };
+    g.fleet.push(a);
+    ctx.Sim.tick(0.5);
+    check('v1.0.36 预约检修的飞机落地进厂当拍不会被强行派走',
+      a.status === 'maint' && a.flight === null && a.cond < 55 && a.cond > 50 && !a.pendingMaint
+      && a.maintEnd > g.hour + 7 && a.maintEnd < g.hour + 9 && a.nextDep > a.maintEnd
+      && g.fleet.length === 1 && !g.fleet.some(x => x.status === 'flying'),
+      JSON.stringify({ status: a.status, cond: a.cond, hour: g.hour, maintEnd: a.maintEnd, nextDep: a.nextDep, flight: a.flight }));
+    g.hour = a.maintEnd - 0.2; ctx.Sim.tick(0.1);
+    check('v1.0.36 检修期间机况不会提前恢复、也不会起飞',
+      a.status === 'maint' && a.cond < 55 && a.flight === null, JSON.stringify({ status: a.status, cond: a.cond }));
+    g.hour = a.maintEnd + 0.1; ctx.Sim.tick(0.1);
+    check('v1.0.36 检修到时才出厂并把机况恢复到 100%',
+      a.status === 'idle' && a.cond === 100 && a.maintEnd === null, JSON.stringify({ status: a.status, cond: a.cond, maintEnd: a.maintEnd }));
+    g.hour = a.nextDep + 0.01; ctx.Sim.tick(0.1);
+    check('v1.0.36 出厂后才恢复正常派班', a.status === 'flying' && !!a.flight && a.maintEnd === null,
+      JSON.stringify({ status: a.status, hasFlight: !!a.flight }));
+
+    /* 中度事故：complete 里 Accident.damage 把状态切成 maint 后，同 tick 也不能再派班 */
+    const acc = { roll: () => ({ tier: 'moderate' }),
+      damage: (gg, aa) => { aa.status = 'maint'; aa.maintEnd = gg.hour + 20; aa.flight = null; aa.cond = 30; } };
+    const { ctx: ctx2, g: g2 } = simCtx(acc);
+    g2.hour = 10;
+    const b = { uid: 'A1', type: 'T', status: 'flying', cond: 80, routeId: 'R1', nextDep: 0, spots: 0,
+      depCount: 1, depDay: 0, hours: 0, cycles: 0,
+      flight: { routeId: 'R1', dep: 4, arr: 9.5, dist: 1000, block: 5, stops: 0, pax: 100, cargo: 0,
+        rev: 120000, svc: 2, price: 1, dir: 'out', lf: 0.7 } };
+    g2.fleet.push(b);
+    ctx2.Sim.tick(0.5);
+    check('v1.0.36 事故损伤停场维修的飞机不会被同拍强行派走',
+      b.status === 'maint' && b.flight === null && b.cond === 30 && b.maintEnd > g2.hour + 19,
+      JSON.stringify({ status: b.status, cond: b.cond, maintEnd: b.maintEnd, hour: g2.hour }));
+
+    /* 旧版脏档：在飞却挂着残留 maintEnd → 落地后清掉残留，机况不恢复 */
+    const { ctx: ctx3, g: g3 } = simCtx();
+    g3.hour = 10;
+    const c = { uid: 'A1', type: 'T', status: 'flying', cond: 72, routeId: 'R1', nextDep: 0, spots: 0,
+      depCount: 1, depDay: 0, hours: 0, cycles: 0, maintEnd: 8,
+      flight: { routeId: 'R1', dep: 4, arr: 9.5, dist: 1000, block: 5, stops: 0, pax: 100, cargo: 0,
+        rev: 120000, svc: 2, price: 1, dir: 'out', lf: 0.7 } };
+    g3.fleet.push(c);
+    ctx3.Sim.tick(0.5);
+    check('v1.0.36 旧脏档落地后清理残留 maintEnd 且不虚假恢复机况',
+      c.maintEnd === null && c.cond < 72 && c.cond > 70, JSON.stringify({ status: c.status, maintEnd: c.maintEnd, cond: c.cond }));
+  }
+
   /* ---- v1.0.34：无限存档 / 最近三档 + 更多存档 / 人事部自动招职能部门 ---- */
   {
     const appV34Src = fs.readFileSync(path.join(root, 'game/js/app_v5.1.2.js'), 'utf8');
