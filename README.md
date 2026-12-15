@@ -71,6 +71,12 @@
 
 ## 快速开始
 
+### 直接下载便携版
+
+- 前往 [Releases](https://github.com/wangming-tainanqile/AirlinesProjectsLocal/releases)，按版本号下载 `AirlinesProjectsLocal-<版本>-x64.exe`（单文件免安装，约 67 MB，内含完整游戏本体，依原作者 @抄入成 给予的打包发布许可分发）。
+- 存档写在 **exe 同目录**的 `.Airlines\saves`；升级版本时把旧 exe 同目录的 `.Airlines` 一起带走即可继续原进度。
+- 完整版本更新日志见 [CHANGELOG.md](CHANGELOG.md)。
+
 ### 环境要求
 
 - Node.js 18+
