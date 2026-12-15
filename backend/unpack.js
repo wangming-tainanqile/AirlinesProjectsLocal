@@ -28,24 +28,35 @@ function readVar(a, p) {
 }
 
 let _dp = null, _db = null;
-function lzwDec(codes) {
+/* legacy=true 走旧版 B 站编码器的字典规则：上限 65536、写满即整个重置。
+   与游戏端 pack_v5.1.2.js 的 lzwDec 保持一致，用来读历史大档。 */
+function lzwDec(codes, legacy) {
   const n = codes.length;
   if (!n || codes[0] > 255) return [];
-  if (!_dp || _dp.length < (1 << 16)) {
-    _dp = new Int32Array(1 << 16);
-    _db = new Uint8Array(1 << 16);
+  const cap = legacy ? (1 << 16) : (1 << 19);
+  if (!_dp || _dp.length < cap) {
+    _dp = new Int32Array(cap);
+    _db = new Uint8Array(cap);
   }
   const pre = _dp, byt = _db;
-  for (let i = 0; i < 256; i++) { pre[i] = -1; byt[i] = i; }
-  let next = 256, prev = codes[0];
+  let next = 256;                        /* reset() 会改它，必须先声明 */
+  const reset = () => {
+    for (let i = 0; i < 256; i++) { pre[i] = -1; byt[i] = i; }
+    next = 256;                          /* 关键：旧档重置时 next 必须回到 256 */
+  };
+  reset();
+  let prev = codes[0];
   const out = [codes[0]];
-  const buf = new Uint8Array(1 << 16);
+  let buf = new Uint8Array(4096);
   for (let i = 1; i < n; i++) {
     const c = codes[i];
     let cnt = 0, p, firstByte;
     if (c < next || c === next) {
       p = (c < next) ? c : prev;
-      while (p !== -1) { buf[cnt++] = byt[p]; p = pre[p]; if (cnt >= 65536) return []; }
+      while (p !== -1) {
+        if (cnt >= buf.length) { const nb = new Uint8Array(buf.length * 2); nb.set(buf); buf = nb; }
+        buf[cnt++] = byt[p]; p = pre[p]; if (cnt >= (1 << 20)) return [];
+      }
       firstByte = buf[cnt - 1];
       if (c < next) {
         while (cnt > 0) out.push(buf[--cnt]);
@@ -54,8 +65,9 @@ function lzwDec(codes) {
         for (let q = 0; q < total; q++) out.push(buf[total - 1 - q]);
         out.push(firstByte);
       }
-      if (next < (1 << 16)) { pre[next] = prev; byt[next] = firstByte; next++; }
+      if (next < cap) { pre[next] = prev; byt[next] = firstByte; next++; }
     } else return [];
+    if (legacy && next >= cap) reset();
     prev = c;
   }
   return out;
@@ -75,12 +87,28 @@ function bytesToUtf8(a) {
   }
   return s;
 }
-function unzip(b64) {
+function validDecoded(txt, expect) {
+  if (expect == null) return true;
+  if (txt == null) return false;
+  if (expect.json && !validJSON(txt)) return false;
+  if (typeof expect.n === 'number' && txt.length !== expect.n) return false;
+  if (typeof expect.h === 'number' && checksum(txt) !== expect.h) return false;
+  return true;
+}
+function validJSON(txt) {
+  if (typeof txt !== 'string') return false;
+  try { JSON.parse(txt); return true; } catch (e) { return false; }
+}
+function unzip(b64, expect) {
   try {
     const a = fromB64(String(b64 || ''));
     const p = { i: 0 }, codes = [];
     while (p.i < a.length) codes.push(readVar(a, p));
-    return bytesToUtf8(lzwDec(codes));
+    const txt = bytesToUtf8(lzwDec(codes, false));
+    if (validDecoded(txt, expect)) return txt;
+    /* 新规则对不上 n/h/json —— 回退旧字典规则（满 65536 即重置）读历史档 */
+    const legacyTxt = bytesToUtf8(lzwDec(codes, true));
+    return validDecoded(legacyTxt, expect) ? legacyTxt : txt;
   } catch (e) { return null; }
 }
 
@@ -97,7 +125,9 @@ function decodeSave(raw) {
   try { v = (typeof raw === 'string') ? JSON.parse(raw) : raw; } catch (e) { return null; }
   if (!v || typeof v !== 'object') return null;
   if (v.__z === 1 && typeof v.s === 'string') {
-    const txt = unzip(v.s);
+    /* 传 n/h 让 unzip 在新式解码对不上时自动回退旧字典规则（B 站历史档）。
+       下面的 h/n 校验保留作双保险：回退也解不出就照旧判坏。 */
+    const txt = unzip(v.s, { n: v.n, h: v.h });
     if (!txt) return null;
     if (typeof v.h === 'number' && checksum(txt) !== v.h) return null;
     if (typeof v.n === 'number' && txt.length !== v.n) return null;

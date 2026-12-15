@@ -109,6 +109,24 @@ async function req(p, opt) {
   const zipped = sandbox.window.Pack.zip(bigSave);
   check('游戏 LZW 压缩可用', typeof zipped === 'string' && zipped.length > 0, 'len=' + (zipped || '').length);
   check('后端 unzip 与游戏一致', unzip(zipped) === bigSave, '解码不一致');
+  /* v1.0.32：旧版 B 站大档用「字典满 65536 即重置」的 LZW 编码，
+     新版解码器读它会错位。两套解码器都要留 legacy 分支 + unzip 回退，
+     且 reset() 必须把 next 复位到 256（少这一句会无限重置）。 */
+  const unpackSrc = require('fs').readFileSync(path.join(root, 'backend/unpack.js'), 'utf8');
+  check('v1.0.32 游戏端 LZW 解码器含旧档回退（legacy 重置 + next 复位）',
+    /function lzwDec\(codes,legacy\)/.test(packSrc)
+    && /var cap=legacy\?\(1<<16\):LIMIT/.test(packSrc)
+    && /next=256;\s*\/\* 关键/.test(packSrc)
+    && /P\.unzip=function\(b64,expect\)/.test(packSrc)
+    && /lzwDec\(codes,true\)/.test(packSrc)
+    && /validDecoded\(legacyTxt,expect\)/.test(packSrc), '');
+  check('v1.0.32 后端解码器含同样的旧档回退（与游戏端一致）',
+    /function lzwDec\(codes, legacy\)/.test(unpackSrc)
+    && /const cap = legacy \? \(1 << 16\) : \(1 << 19\)/.test(unpackSrc)
+    && /next = 256;\s*\/\* 关键/.test(unpackSrc)
+    && /function unzip\(b64, expect\)/.test(unpackSrc)
+    && /lzwDec\(codes, true\)/.test(unpackSrc)
+    && /validDecoded\(legacyTxt, expect\)/.test(unpackSrc), '');
   const packed = { __z: 1, s: zipped, h: checksum(bigSave), n: bigSave.length };
   r = await req('/api/import/preview', { method: 'POST', body: JSON.stringify({ localStorage: { ap_save_2: JSON.stringify(packed) } }) });
   check('预览可解压缩档', r.status === 200 && r.body.slots[0].name === '自测航司', r.text.slice(0, 200));
