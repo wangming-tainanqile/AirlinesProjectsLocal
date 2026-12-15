@@ -1741,6 +1741,15 @@ async function req(p, opt) {
     /js\/data\/insurance_v5\.1\.2\.js/.test(idxSrc) && /js\/game\/insure_v5\.1\.2\.js/.test(idxSrc)
     && /data-view="insure"/.test(idxSrc) && /id="view-insure"/.test(idxSrc)
     && /id="insure-body"/.test(idxSrc), '');
+  const cssSrcV28 = fs.readFileSync(path.join(root, 'game/css/app_v5.1.2.css'), 'utf8');
+  check('v1.0.28 保险按钮使用独立图标，不再与财务共用 ic-fin',
+    /data-view="insure"><i class="ic ic-insure"/.test(idxSrc)
+    && /data-view="finance"><i class="ic ic-fin"/.test(idxSrc)
+    && /\.ic-insure\{/.test(cssSrcV28), '');
+  check('v1.0.28 视图切换淡入动画，地图页仅淡入不位移',
+    /\.view:not\(\.hidden\)\{animation:viewIn/.test(cssSrcV28)
+    && /#view-map:not\(\.hidden\)\{animation:mapViewIn/.test(cssSrcV28)
+    && /@keyframes viewIn/.test(cssSrcV28), '');
   check('v5.1.17 保险页面、人才市场与操作按钮',
     /UI\.renderInsure=function/.test(viewsSrc) && /UI\.openInsureMarket=function/.test(viewsSrc)
     && /insure:'renderInsure'/.test(viewsSrc) && /data-act="insure-policy"/.test(viewsSrc)
