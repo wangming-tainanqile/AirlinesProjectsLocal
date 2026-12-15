@@ -1832,6 +1832,60 @@ async function req(p, opt) {
   check('v5.1.9 竞争页展示反垄断状态',
     /反垄断审查/.test(viewsSrc) && /座位份额/.test(viewsSrc) && /需法务部/.test(viewsSrc), '');
 
+  /* ---- v1.0.33 自动检修：现金不足时跳过最贵的几架 / 未解锁不再假装开启 / 保存即生效 ---- */
+  {
+    const stateSrcAM = fs.readFileSync(path.join(root, 'game/js/game/state_v5.1.2.js'), 'utf8');
+    function amSandbox(researchOn){
+      const sb = { console, Math, Date, JSON, String, Number, Object, Array, isFinite, parseInt, parseFloat };
+      sb.window = sb; vm.createContext(sb); vm.runInContext(stateSrcAM, sb);
+      sb.AC_BY_ID = { A: { short: 'A', price: 1e8, seats: 150 } };
+      sb.U = { rand: () => 4, money: n => '¥' + Math.round(n) };
+      sb.Research = { has: id => researchOn && id === 'maint', mult: () => 1 };
+      return sb;
+    }
+    function amRun(sb, fleet, cash){
+      const g = { v: 4, hour: 100, cash, rep: 50, airline: { name: '自测' }, fleet,
+        routes: [], subs: [], settings: { speed: 1, autoMaint: { on: true, threshold: 60 } },
+        stats: { cost: 0 }, log: [], loans: [], tutorial: { flags: {} }, achievements: [],
+        research: { done: {} }, finance: { daily: [], months: [], today: { rev: 0, cost: 0 } } };
+      sb.State.G = g;
+      const r = sb.State.autoMaintRun();
+      return { r, g };
+    }
+    const oldAc = { uid: 'OLD', type: 'A', cond: 55, status: 'idle', mode: 'own', age: 20, nextDep: 100 };
+    const newAc = { uid: 'NEW', type: 'A', cond: 50, status: 'idle', mode: 'own', age: 1, nextDep: 100 };
+    const sb01 = amSandbox(true);
+    const run1 = amRun(sb01, [Object.assign({}, oldAc), Object.assign({}, newAc)], 260000);
+    check('v1.0.33 自动检修现金不足时跳过最贵的、先修便宜的',
+      run1.r.ok === true && run1.r.n === 1 && run1.r.short === 1
+      && run1.g.fleet[0].status === 'idle' && run1.g.fleet[1].status === 'maint'
+      && run1.r.cost === 162500 && run1.g.cash === 97500,
+      JSON.stringify(run1.r) + ' cash=' + run1.g.cash);
+    const sb02 = amSandbox(true);
+    const run2 = amRun(sb02, [Object.assign({}, newAc), Object.assign({}, oldAc)], 260000);
+    check('v1.0.33 自动检修选择与机队顺序无关',
+      run2.r.n === 1 && run2.g.fleet[0].status === 'maint' && run2.g.fleet[1].status === 'idle'
+      && run2.r.cost === 162500, JSON.stringify(run2.r));
+    const sb03 = amSandbox(false);
+    const run3 = amRun(sb03, [Object.assign({}, newAc)], 5000000);
+    check('v1.0.33 未研究预测性维修时自动检修不扣款不进厂',
+      run3.r.ok === false && run3.r.gate === true && run3.g.fleet[0].status === 'idle'
+      && run3.g.cash === 5000000 && run3.g.stats.cost === 0, JSON.stringify(run3.r));
+    const sb04 = amSandbox(true);
+    const flyAc = Object.assign({}, newAc, { uid: 'FLY', status: 'flying', flight: { arr: 105 } });
+    const run4 = amRun(sb04, [flyAc], 5000000);
+    check('v1.0.33 自动检修在飞机只登记落地后进厂并扣费',
+      run4.r.queued === 1 && run4.g.fleet[0].status === 'flying'
+      && !!run4.g.fleet[0].pendingMaint && run4.g.fleet[0].pendingMaint.auto === true
+      && run4.g.cash === 5000000 - 162500, JSON.stringify(run4.r));
+    check('v1.0.33 自动检修未解锁不显示开启徽标、保存后立即生效',
+      /function autoMaintUnlocked\(\)/.test(viewsSrc)
+      && /if\(!autoMaintUnlocked\(\)\) return '<i class="am-off">需研究<\/i>'/.test(viewsSrc)
+      && /sw\.disabled=true/.test(viewsSrc)
+      && /State\.setAutoMaint\(on,th\);[\s\S]{0,400}State\.autoMaintRun\(\)/.test(viewsSrc)
+      && /\.am-sw:disabled\{/.test(fs.readFileSync(path.join(root, 'game/css/app_v5.1.2.css'), 'utf8')), '');
+  }
+
   console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');
   server.close();
   fs.rmSync(tmp, { recursive: true, force: true });
