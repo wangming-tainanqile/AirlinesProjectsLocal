@@ -1765,6 +1765,20 @@ async function req(p, opt) {
     && /\.ac-card:hover/.test(cssSrcV28) && /translateY\(-2px\)/.test(cssSrcV28)
     && /@media \(prefers-reduced-motion:reduce\)/.test(cssSrcV28)
     && /transition:none!important;animation:none!important/.test(cssSrcV28), '');
+  check('v1.0.31 二级选项卡切换淡入动效（flashSwap 重播 + 全站 setter 挂载）',
+    /@keyframes tabSwap/.test(cssSrcV28) && /\.tab-swap\{animation:tabSwap/.test(cssSrcV28)
+    && /function flashSwap\(target\)/.test(viewsSrc)
+    && /classList\.remove\('tab-swap'\)/.test(viewsSrc)
+    && /void el\.offsetWidth/.test(viewsSrc)
+    && /classList\.add\('tab-swap'\)/.test(viewsSrc)
+    && /setFleetFilter=function[\s\S]{0,80}flashSwap\('fleet-body'\)/.test(viewsSrc)
+    && /setMarketTab=function[\s\S]{0,80}flashSwap\('market-body'\)/.test(viewsSrc)
+    && /setRouteKind=function[\s\S]{0,80}flashSwap\('routes-body'\)/.test(viewsSrc)
+    && /setPeerTab=function[\s\S]{0,80}flashSwap\('peers-body'\)/.test(viewsSrc)
+    && /setApRegion=function[^\n]*flashSwap\('airports-body'\)/.test(viewsSrc)
+    && /setKPeriod=function[\s\S]{0,120}flashSwap\('finance-body'\)/.test(viewsSrc)
+    && /mediaTab=function[^\n]*flashSwap\('media-body'\)/.test(viewsSrc)
+    && /flashSwap\(host\)/.test(viewsSrc), '');
   check('v5.1.17 保险页面、人才市场与操作按钮',
     /UI\.renderInsure=function/.test(viewsSrc) && /UI\.openInsureMarket=function/.test(viewsSrc)
     && /insure:'renderInsure'/.test(viewsSrc) && /data-act="insure-policy"/.test(viewsSrc)
