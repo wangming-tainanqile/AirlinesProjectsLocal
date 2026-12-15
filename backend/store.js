@@ -25,6 +25,8 @@ class Store {
     this.cloudDir = path.join(dataDir, 'cloud');
     this.modsDir = path.join(dataDir, 'mods');
     this.modsStateFile = path.join(dataDir, 'mods.json');   // 只存「哪些 mod 被手动关掉」
+    this.aliasFile = path.join(dataDir, 'saves-alias.json'); // 非 slot-N.json 文件名的稳定机位映射
+    this._slotCache = null;
     this.listeners = new Set();
     this.repairs = [];        // 本次运行里自动修复过的存档（给面板/菜单用）
     this._modState = null;    // scanMods() 结果缓存
@@ -332,9 +334,99 @@ class Store {
     return { ok: true, cleaned: this._cleanSavesByAircraft(key) };
   }
 
-  /* ---------------- saves ---------------- */
+  /* ---------------- saves ----------------
+     v1.0.34：不再限制存档数量，也不再要求文件名必须是 slot-N.json。
+     玩家往 .Airlines/saves 里放进来的任意 *.json：
+       · 内容是 {data:{airline...}} 快照，或直接是 {airline:...} 存档本体，都认；
+       · slot-N.json 优先占用 N 号机位；其它文件名按稳定映射分配空闲机位号
+         （记在 dataDir/saves-alias.json；内部 slot 空闲就沿用，冲突则取最小空号）；
+       · 写回 / 删除 / 修坏档都指回原文件，避免同一份存档出现两条记录。 */
+  _saveFiles() {
+    let names = [];
+    try {
+      names = fs.readdirSync(this.savesDir, { withFileTypes: true })
+        .filter(d => d.isFile() && /\.json$/i.test(d.name) && !d.name.startsWith('.') && !/\.tmp$/i.test(d.name))
+        .map(d => d.name).sort();
+    } catch (e) { return []; }
+    return names.map(name => {
+      const file = path.join(this.savesDir, name);
+      let st = null; try { st = fs.statSync(file); } catch (e) {}
+      return { name, file, size: st ? st.size : 0, mtime: st ? Math.floor(st.mtimeMs) : 0 };
+    });
+  }
 
-  saveFile(slot) { return path.join(this.savesDir, `slot-${slot}.json`); }
+  _slotEntries() {
+    const files = this._saveFiles();
+    const key = files.map(f => f.name + ':' + f.size + ':' + f.mtime).join('|');
+    if (this._slotCache && this._slotCache.key === key) return this._slotCache;
+    const used = new Set(), entries = [], names = new Set(files.map(f => f.name));
+    for (const f of files) {
+      const m = /^slot-(\d+)\.json$/i.exec(f.name);
+      if (!m) continue;
+      const slot = Number(m[1]);
+      if (!(slot >= 1) || !Number.isFinite(slot) || used.has(slot)) continue;
+      used.add(slot);
+      entries.push({ slot, file: f.file, name: f.name, canonical: true });
+    }
+    let aliases = this.readJSON(this.aliasFile, null);
+    if (!aliases || typeof aliases !== 'object' || Array.isArray(aliases)) aliases = {};
+    let dirty = false;
+    Object.keys(aliases).forEach(k => {
+      if (!names.has(k) || /^slot-\d+\.json$/i.test(k)) { delete aliases[k]; dirty = true; }
+    });
+    const claimed = new Set(entries.map(e => e.name));
+    for (const f of files) {
+      if (claimed.has(f.name)) continue;
+      let slot = Number(aliases[f.name]);
+      if (!(Number.isInteger(slot) && slot >= 1) || used.has(slot)) {
+        let pref = 0;
+        try {
+          const raw = JSON.parse(fs.readFileSync(f.file, 'utf8'));
+          const dd = raw && raw.data && typeof raw.data === 'object' ? raw.data : raw;
+          const cand = Number((raw && raw.slot) || (dd && dd.slot));
+          if (Number.isInteger(cand) && cand >= 1) pref = cand;
+        } catch (e) {}
+        slot = 0;
+        if (pref >= 1 && !used.has(pref)) slot = pref;
+        if (!slot) { let cand = 1; while (used.has(cand)) cand++; slot = cand; }
+        aliases[f.name] = slot; dirty = true;
+      }
+      used.add(slot);
+      entries.push({ slot, file: f.file, name: f.name, canonical: false });
+    }
+    if (dirty) {
+      try { this.writeJSON(this.aliasFile, aliases, false, true); } catch (e) {}
+    }
+    entries.sort((a, b) => a.slot - b.slot);
+    const bySlot = new Map(entries.map(e => [e.slot, e]));
+    this._slotCache = { key, entries, bySlot };
+    return this._slotCache;
+  }
+
+  /** 任意内容的存档文件 → 统一快照壳 {slot,updatedAt,source,data}；不写盘 */
+  _normalizeSave(raw, slot, file) {
+    if (!raw || typeof raw !== 'object') return null;
+    if (raw.data && typeof raw.data === 'object') {
+      if (!raw.data.airline || typeof raw.data.airline !== 'object') return null;
+      return raw;
+    }
+    if (raw.airline && typeof raw.airline === 'object') {
+      let mt = 0; try { mt = Math.floor(fs.statSync(file).mtimeMs); } catch (e) {}
+      return { slot: Number(slot) || 1, updatedAt: Number(raw.updatedAt) || mt || Date.now(),
+        source: 'file', data: raw };
+    }
+    return null;
+  }
+
+  saveFile(slot) {
+    const n = Number(slot);
+    if (Number.isInteger(n) && n >= 1) {
+      const hit = this._slotEntries().bySlot.get(n);
+      if (hit) return hit.file;
+      return path.join(this.savesDir, `slot-${n}.json`);
+    }
+    return path.join(this.savesDir, `slot-${Number(slot) || 1}.json`);
+  }
 
   /* ---------------- 存档自愈 ----------------
      writeJSON 现在带 fsync，但历史文件、外部拷贝、掉电都可能留下坏档。
@@ -343,16 +435,21 @@ class Store {
   repairSave(slot) {
     const f = this.saveFile(slot);
     if (!fs.existsSync(f)) return null;
-    const cur = this.readJSON(f, null);
+    let cur = null;
+    try { cur = this._normalizeSave(JSON.parse(fs.readFileSync(f, 'utf8')), slot, f); } catch (e) {}
     if (cur && cur.data && cur.data.airline) return null;      // 正常档，不动
+    const base = path.basename(f, path.extname(f));
     let names = [];
     try {
       names = fs.readdirSync(this.backupDir)
-        .filter(n => n.startsWith(`slot-${slot}.`) && n.endsWith('.json') && !n.includes('.deleted.'))
+        .filter(n => n.endsWith('.json') && !n.includes('.deleted.') &&
+          (n.startsWith(base + '.') || n.startsWith(`slot-${slot}.`)))
         .sort().reverse();
     } catch (e) { return null; }
     for (const n of names) {
-      const c = this.readJSON(path.join(this.backupDir, n), null);
+      const bp = path.join(this.backupDir, n);
+      let c = null;
+      try { c = this._normalizeSave(JSON.parse(fs.readFileSync(bp, 'utf8')), slot, bp); } catch (e) {}
       if (!c || !c.data || !c.data.airline) continue;
       try {
         const size = fs.statSync(f).size;
@@ -360,7 +457,7 @@ class Store {
         fs.mkdirSync(keepDir, { recursive: true });
         const keep = path.join(keepDir, `slot-${slot}.corrupt.${Date.now()}.json`);
         fs.copyFileSync(f, keep);                              // 先留坏档
-        fs.copyFileSync(path.join(this.backupDir, n), f);       // 再还原
+        fs.copyFileSync(bp, f);                                // 再还原
         const info = {
           slot: Number(slot), backup: n, corruptSize: size,
           day: Math.floor((c.data.hour || 0) / 24) + 1,
@@ -380,26 +477,31 @@ class Store {
   }
 
   repairAll() {
-    for (let s = 1; s <= 3; s++) this.repairSave(s);
+    for (const ent of this._slotEntries().entries) this.repairSave(ent.slot);
     return this.repairs;
   }
 
   listSaves() {
     const out = [];
-    for (let s = 1; s <= 3; s++) {
-      const f = this.saveFile(s);
-      if (!fs.existsSync(f)) { out.push({ slot: s, exists: false }); continue; }
+    const entries = this._slotEntries().entries;
+    const bySlot = new Map(entries.map(e => [e.slot, e]));
+    const extraSlots = entries.map(e => e.slot).filter(s => s > 3).sort((a, b) => a - b);
+    for (const s of [1, 2, 3].concat(extraSlots)) {
+      const ent = bySlot.get(s);
+      if (!ent) { out.push({ slot: s, exists: false }); continue; }
+      const f = ent.file;
       let raw = null;
-      try { raw = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {
-        /* 坏了就地修一次再读，别让面板显示「broken」而实际有备份可救 */
+      try { raw = this._normalizeSave(JSON.parse(fs.readFileSync(f, 'utf8')), s, f); } catch (e) { raw = null; }
+      if (!raw) {
         const rep = this.repairSave(s);
-        if (rep) { try { raw = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e2) { raw = null; } }
-        if (!raw) { out.push({ slot: s, exists: true, broken: true, canRepair: !rep }); continue; }
+        if (rep) { try { raw = this._normalizeSave(JSON.parse(fs.readFileSync(f, 'utf8')), s, f); } catch (e2) { raw = null; } }
+        if (!raw) { out.push({ slot: s, exists: true, broken: true, canRepair: !rep, file: ent.name }); continue; }
       }
       const d = raw.data || {};
       const rep = this.repairs.find(r => r.slot === s);
       out.push({
         slot: s, exists: true, updatedAt: raw.updatedAt || 0, source: raw.source || 'unknown',
+        file: ent.name,
         name: (d.airline && d.airline.name) || '未命名航司',
         day: Math.floor((d.hour || 0) / 24) + 1,
         cash: d.cash || 0,
@@ -414,15 +516,19 @@ class Store {
   readSave(slot) {
     const f = this.saveFile(slot);
     if (!fs.existsSync(f)) return null;
-    const v = this.readJSON(f, null);
+    let v = null;
+    try { v = this._normalizeSave(JSON.parse(fs.readFileSync(f, 'utf8')), slot, f); } catch (e) {}
     if (v) return v;
     /* 读到坏档：就地自愈一次再读（坏原件已留档在 rollback-kept/） */
-    if (this.repairSave(slot)) return this.readJSON(f, null);
+    if (this.repairSave(slot)) {
+      try { return this._normalizeSave(JSON.parse(fs.readFileSync(f, 'utf8')), slot, f); } catch (e) { return null; }
+    }
     return null;
   }
 
   writeSave(slot, data, source = 'devtools') {
     const n = Number(slot);
+    if (!(Number.isInteger(n) && n >= 1)) return null;
 
     /* ---- 存档回退检测 ----
        同一个机位、同一份存档（createdAt 相同）突然被写入一个「更早」的状态，
@@ -430,7 +536,7 @@ class Store {
        旧状态照样写进去，但先把它覆盖掉的这份原件原封不动留进 rollback-kept/ ——
        那个目录不参与滚动清理，不会被后面几十次自动保存挤掉。 */
     try {
-      const prev = (n >= 1 && n <= 3) ? this.readSave(n) : null;
+      const prev = this.readSave(n);
       const pd = prev && prev.data;
       if (pd && pd.airline && data && data.airline && source === 'game' &&
           pd.createdAt && data.createdAt && String(pd.createdAt) === String(data.createdAt)) {
@@ -529,7 +635,11 @@ class Store {
     const allKeys = Object.keys(raw).filter(k => /^ap_/.test(k));
     if (!allKeys.length) return { ok: false, msg: '存档包里没有 ap_ 开头的存档键' };
 
-    for (let slot = 1; slot <= 3; slot++) {
+    const slots = Object.keys(raw)
+      .map(k => { const m = /^ap_save_(\d+)$/.exec(k); return m ? Number(m[1]) : 0; })
+      .filter(n => Number.isInteger(n) && n >= 1)
+      .sort((a, b) => a - b);
+    for (const slot of slots) {
       const main = raw['ap_save_' + slot];
       if (main == null) continue;
       const data = decodeSave(main);
@@ -561,7 +671,8 @@ class Store {
   /** 导出后端现有存档为浏览器可导入的 JSON 包（本地版之间迁移用） */
   exportBundle() {
     const localStorage = {};
-    for (let slot = 1; slot <= 3; slot++) {
+    for (const ent of this._slotEntries().entries) {
+      const slot = ent.slot;
       const full = this.readSave(slot);
       if (!full || !full.data || !full.data.airline) continue;
       const d = full.data;

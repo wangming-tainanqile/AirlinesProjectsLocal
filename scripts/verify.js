@@ -1117,6 +1117,47 @@ async function req(p, opt) {
   check('删档前自动留备份',
     fs.readdirSync(path.join(tmp, 'backups')).some(f => /slot-3\.deleted\./.test(f)), '');
 
+  /* ---- v1.0.34：存档数量不限 + saves 目录任意文件名都读 ---- */
+  const savesDir = path.join(tmp, 'saves');
+  const oddName = '异名存档.json';
+  const oddBody = { slot: 7, v: 4, airline: { name: '异名航司' }, hour: 720, cash: 9000, fleet: [], routes: [] };
+  fs.writeFileSync(path.join(savesDir, oddName), JSON.stringify(oddBody));
+  const shellName = '另一个 名字.json';
+  const shellBody = { slot: 99, updatedAt: 123456789, source: 'manual',
+    data: { slot: 5, airline: { name: '壳存档' }, hour: 48, cash: 8000, fleet: [], routes: [] } };
+  fs.writeFileSync(path.join(savesDir, shellName), JSON.stringify(shellBody));
+  r = await req('/api/saves');
+  const oddEntry = (r.body.saves || []).find(x => x.file === oddName);
+  const shellEntry = (r.body.saves || []).find(x => x.file === shellName);
+  check('v1.0.34 任意文件名存档都能列出（含内部本体与快照壳）',
+    r.status === 200 && !!oddEntry && oddEntry.exists && oddEntry.slot === 7 && oddEntry.name === '异名航司'
+    && !!shellEntry && shellEntry.exists && shellEntry.slot === 99 && shellEntry.name === '壳存档',
+    JSON.stringify({ oddEntry, shellEntry }));
+  r = await req('/api/saves/7');
+  check('v1.0.34 任意文件名存档能读取', r.status === 200 && r.body && r.body.data &&
+    r.body.data.airline && r.body.data.airline.name === '异名航司', r.text.slice(0, 160));
+  r = await req('/api/saves/7', { method: 'PUT', body: JSON.stringify({
+    data: Object.assign({}, oddBody, { airline: { name: '异名改' } }), source: 'verify' }) });
+  const oddAfter = JSON.parse(fs.readFileSync(path.join(savesDir, oddName), 'utf8'));
+  check('v1.0.34 写回原文件而不新建 slot-7.json',
+    r.status === 200 && r.body.ok && oddAfter.data && oddAfter.data.airline.name === '异名改'
+    && !fs.existsSync(path.join(savesDir, 'slot-7.json')), r.text.slice(0, 160));
+  r = await req('/api/saves/7', { method: 'DELETE' });
+  check('v1.0.34 删除任意文件名存档会删原文件并留备份',
+    r.status === 200 && r.body.ok && !fs.existsSync(path.join(savesDir, oddName))
+    && fs.readdirSync(path.join(tmp, 'backups')).some(f => /slot-7\.deleted\./.test(f)), r.text.slice(0, 120));
+  check('v1.0.34 第 4 个以上机位也能写入读取', await (async () => {
+    const rr = await req('/api/saves/12', { method: 'PUT', body: JSON.stringify({
+      data: Object.assign({}, demo, { slot: 12, airline: { name: '十二号' } }), source: 'verify' }) });
+    const rg = await req('/api/saves/12');
+    const rl = await req('/api/saves');
+    return rr.status === 200 && rr.body.ok === true && rg.status === 200
+      && rg.body && rg.body.data && rg.body.data.airline.name === '十二号'
+      && (rl.body.saves || []).some(x => x.slot === 12 && x.exists);
+  })(), '');
+  await req('/api/saves/12', { method: 'DELETE' });
+  await req('/api/saves/99', { method: 'DELETE' });
+
   /* ---- 便携迁移去重（v1.0.12）：纯文件操作，不碰真实存档 ---- */
   const { mergeDirectory } = require('../backend/migrate-util');
   const migSrc = path.join(tmp, 'mig-src'), migDst = path.join(tmp, 'mig-dst');
@@ -1173,6 +1214,8 @@ async function req(p, opt) {
     ctx.window = ctx; vm.createContext(ctx);
     const levels = o.levels || { econ: 3, legal: 2, hr: 2 };
     ctx.Research = { has: id => !!levels[id], level: id => levels[id] || 0,
+      levelInfo: (id, lv) => (ctx.RESEARCH_BY_ID && ctx.RESEARCH_BY_ID[id] && ctx.RESEARCH_BY_ID[id].levels)
+        ? (ctx.RESEARCH_BY_ID[id].levels[Math.max(1, Math.floor(lv || 1)) - 1] || null) : null,
       nextLevel: () => null, dayRate: () => 1.6, pointPrice: () => 35000, mult: () => 1 };
     vm.runInContext(fs.readFileSync(path.join(root, 'game/js/data/research_v5.1.2.js'), 'utf8'), ctx);
     ['hr', 'office', 'econ', 'legal'].forEach(f => {
@@ -1210,6 +1253,33 @@ async function req(p, opt) {
   check('未研究时部门未组建且不能招人', lockedOf.Office.unlocked('econ') === false
     && lockedOf.Office.depts().every(d => !d.unlocked)
     && lockedOf.Office.market().cands.length === 0, '');
+
+  /* ---- v1.0.34：人事部自动招聘覆盖总部职能部门（不再机组满编就「无需招人」） ---- */
+  {
+    const ao = officeCtx({ levels: { econ: 5, legal: 5, hr: 5, hrAuto: 2 }, cash: 2000000000 });
+    const AOF = ao.Office, AOHR = ao.HR, aog = ao.State.G;
+    aog.fleet = [];                         /* 只看职能部门：机组无缺口 */
+    const od0 = AOF.autoDeficit(aog);
+    check('v1.0.34 部门达标缺口按 need - 在岗 计算',
+      od0.econ === AOF.need('econ', aog) && od0.fin === AOF.need('fin', aog)
+      && od0.legal === AOF.need('legal', aog) && od0.econ > 0, JSON.stringify(od0));
+    const aor = AOHR.autoRecruit(aog, ao.State.day());
+    check('v1.0.34 机组无缺口时人事部自动招职能部门（每月上限内）',
+      aor.ok === true && aor.total === 2 && aor.crewAdded === 0 && aor.officeAdded === 2
+      && AOF.staffOf('econ', aog).length + AOF.staffOf('fin', aog).length + AOF.staffOf('legal', aog).length === 2
+      && aog.hr.stats.autoHired === 2, JSON.stringify(aor).slice(0, 240));
+    const aor2 = AOHR.autoRecruit(aog, ao.State.day());
+    check('v1.0.34 职能部门自动招聘同样按月去重', !aor2.ok && /已执行/.test(aor2.skipped), aor2.skipped);
+    ao.setDay(121);
+    const aor3 = AOHR.autoRecruit(aog, ao.State.day());
+    const od3 = AOF.autoDeficit(aog);
+    const sumGap = o => (o.econ || 0) + (o.fin || 0) + (o.legal || 0);
+    check('v1.0.34 次月继续补职能部门直到达标线',
+      aor3.ok === true && aor3.officeAdded > 0
+      && ['econ', 'fin', 'legal'].every(d => (od3[d] || 0) <= od0[d])
+      && sumGap(od3) === sumGap(od0) - aor.officeAdded - aor3.officeAdded,
+      JSON.stringify({ od0, od3, r: aor3.officeAdded }));
+  }
 
   const econCands = ofMarket.cands.filter(c => c.dept === 'econ');
   const ofCash = ofg.cash;
@@ -1884,6 +1954,29 @@ async function req(p, opt) {
       && /sw\.disabled=true/.test(viewsSrc)
       && /State\.setAutoMaint\(on,th\);[\s\S]{0,400}State\.autoMaintRun\(\)/.test(viewsSrc)
       && /\.am-sw:disabled\{/.test(fs.readFileSync(path.join(root, 'game/css/app_v5.1.2.css'), 'utf8')), '');
+  }
+
+  /* ---- v1.0.34：无限存档 / 最近三档 + 更多存档 / 人事部自动招职能部门 ---- */
+  {
+    const appV34Src = fs.readFileSync(path.join(root, 'game/js/app_v5.1.2.js'), 'utf8');
+    const saveV34Src = fs.readFileSync(path.join(root, 'game/js/game/save_v5.1.2.js'), 'utf8');
+    const hrV34Src = fs.readFileSync(path.join(root, 'game/js/game/hr_v5.1.2.js'), 'utf8');
+    const officeV34Src = fs.readFileSync(path.join(root, 'game/js/game/office_v5.1.2.js'), 'utf8');
+    check('v1.0.34 标题页只展示最近三份存档，其余收进更多存档',
+      /function sortedSaves\(\)/.test(appV34Src) && /saves\.slice\(0,3\)/.test(appV34Src)
+      && /function openMoreSaves\(\)/.test(appV34Src) && /data-act="more-saves"/.test(appV34Src)
+      && /data-act="new-save"/.test(appV34Src) && /data-act="more-del"/.test(appV34Src)
+      && /id="save-extra"/.test(fs.readFileSync(path.join(root, 'game/index.html'), 'utf8')), '');
+    check('v1.0.34 存档机位动态扫描，不再固定三个',
+      /function knownSlots\(\)/.test(saveV34Src) && /function nextSlot\(\)/.test(saveV34Src)
+      && /Save\.nextSlot|nextSlot:nextSlot/.test(saveV34Src)
+      && !/var SAVE_SLOTS/.test(fs.readFileSync(path.join(root, 'game/js/game/state_v5.1.2.js'), 'utf8'))
+      && /saves-alias\.json/.test(fs.readFileSync(path.join(root, 'backend/store.js'), 'utf8'))
+      && /\/\^\\\/api\\\/saves\\\/\(\\d\+\)\$\//.test(fs.readFileSync(path.join(root, 'backend/index.js'), 'utf8')), '');
+    check('v1.0.34 人事部自动招聘覆盖经济/财务/法务（机组之后补到达标线）',
+      /O\.autoDeficit=function/.test(officeV34Src) && /O\.autoHire=function/.test(officeV34Src)
+      && /Office\.autoDeficit/.test(hrV34Src) && /Office\.autoHire/.test(hrV34Src)
+      && /职能部门缺口/.test(fs.readFileSync(path.join(root, 'game/js/ui/views_v5.1.2.js'), 'utf8')), '');
   }
 
   console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');

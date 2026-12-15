@@ -551,8 +551,8 @@ function personnelAction(d, action, body){
       if (p === '/api/saves' && req.method === 'GET') {
         return json(res, 200, { saves: store.listSaves() });
       }
-      const sm = p.match(/^\/api\/saves\/([1-3])$/);
-      if (sm) {
+      const sm = p.match(/^\/api\/saves\/(\d+)$/);
+      if (sm && Number(sm[1]) >= 1) {
         const slot = Number(sm[1]);
         if (req.method === 'GET') {
           const raw = store.readSave(slot);
@@ -575,7 +575,11 @@ function personnelAction(d, action, body){
         const raw = (body && body.localStorage) || null;
         const { decodeSave } = require('./unpack');
         const preview = [];
-        for (let slot = 1; slot <= 3; slot++) {
+        const prevSlots = Object.keys(raw || {})
+          .map(k => { const m = /^ap_save_(\d+)$/.exec(k); return m ? Number(m[1]) : 0; })
+          .filter(n => Number.isInteger(n) && n >= 1)
+          .sort((a, b) => a - b);
+        for (const slot of prevSlots) {
           const main = raw && raw['ap_save_' + slot];
           if (main == null) continue;
           const d = decodeSave(main);

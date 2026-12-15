@@ -2,7 +2,7 @@
 
 > 以 B 站 Toy 游戏 [Airlines Projects](https://www.bilibili.com/toy/Airlines-Projects/index.html)（原作者版本 v5.1.2）为基础，在原版纯前端游戏上做**深度二次开发**的项目：既完整保留原版玩法，又新增了一整套原创玩法系统、可视化开发者面板、本地同步服务与 Mod 支持，可打包为 Windows 便携版 exe。
 
-[![Node.js](https://img.shields.io/badge/Node.js-%E8%BF%90%E8%A1%8C%E6%97%B6-brightgreen)](https://nodejs.org/) [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Browser-blue)](https://github.com/) [![Game base](https://img.shields.io/badge/game%20base-v5.1.2-blue)](https://www.bilibili.com/toy/Airlines-Projects/index.html) [![Local ver](https://img.shields.io/badge/local%20build-1.0.33-orange)](package.json)
+[![Node.js](https://img.shields.io/badge/Node.js-%E8%BF%90%E8%A1%8C%E6%97%B6-brightgreen)](https://nodejs.org/) [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Browser-blue)](https://github.com/) [![Game base](https://img.shields.io/badge/game%20base-v5.1.2-blue)](https://www.bilibili.com/toy/Airlines-Projects/index.html) [![Local ver](https://img.shields.io/badge/local%20build-1.0.34-orange)](package.json)
 
 > [!IMPORTANT]
 > **本仓库不包含 `game/` 目录。** 游戏本体（含原版资源与本项目原创玩法模块）因涉及原作版权暂未开源，因此**克隆本仓库后无法直接运行游戏**。本仓库开源的是配套的后端、开发者面板、Electron 桌面壳、存档工具与 Mod 系统。若要运行完整游戏，请自行从原出处获取 game 本体并置于 `game/` 目录。详见下方「关于 game/ 未包含」说明。
@@ -162,7 +162,7 @@ AirlinesProjectsLocal/
 Windows exe 版：**exe 所在的文件夹就是存档文件夹**。程序只读写同目录的 `.Airlines\`：
 
 ```text
-AirlinesProjectsLocal-1.0.33-x64.exe
+AirlinesProjectsLocal-1.0.34-x64.exe
 .Airlines/
 ├─ saves/slot-1.json  slot-2.json  slot-3.json   ← 三个机位的存档（权威）
 ├─ backups/          每次写入前的轮转备份
@@ -172,6 +172,8 @@ AirlinesProjectsLocal-1.0.33-x64.exe
 ```
 
 里面**有什么档就显示什么档**。程序不会从 APPDATA、旧 exe 目录或其它文件夹自动迁入、找回、合并存档——存档位置完全由 exe 所在文件夹决定，不会自己乱跑。
+
+存档数量不限：`saves` 文件夹里任意 `*.json` 文件名都能识别（`slot-N.json` 自动占 N 号机位，其它文件名按稳定映射分配机位号并写回原文件）。标题页只展示最近玩过的三份存档，其余收进「更多存档」。
 
 换文件夹 / 换版本想带走存档：把 `.Airlines` 整个文件夹拷到新 exe 旁边即可（或只拷 `saves/slot-N.json`）。原目录文件不受影响，复制完再启动新 exe。
 
