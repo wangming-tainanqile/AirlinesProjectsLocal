@@ -127,15 +127,18 @@
      入口，能自动处理镜像与解压，因此这里用它补齐。 */
   if (!keys.length && window.Save && typeof Save.read === 'function') {
     try {
-      var slotsN = Save.SLOTS || 3;
-      for (var s0 = 1; s0 <= slotsN; s0++) {
-        var rr = Save.read(s0);
+      var ids = [];
+      try { ids = (typeof Save.slotIds === 'function' ? Save.slotIds() : []) || []; } catch (eS) {}
+      if (!ids.length) ids = [1, 2, 3];
+      ids.slice().sort(function (a, b) { return a - b; }).forEach(function (s0) {
+        var rr = null;
+        try { rr = Save.read(s0); } catch (eR) {}
         if (rr && rr.data) {
           var kk = 'ap_save_' + s0;
           raw[kk] = JSON.stringify(rr.data);
           keys.push(kk);
         }
-      }
+      });
       keys.sort();
       if (keys.length) console.log('[存档导出] localStorage 为空，已通过 Save.read() 从镜像读出 ' + keys.length + ' 个机位');
     } catch (e2) {
@@ -151,14 +154,19 @@
   }
 
   /* ---------- 2. 生成可读预览（解压成功才写，失败留空不影响导出） ---------- */
-  var slots = [];
-  for (var s = 1; s <= 3; s++) {
-    var rawMain = raw['ap_save_' + s];
-    if (rawMain == null) { slots.push({ slot: s, hasSave: false }); continue; }
+  var slots = [], seen = {};
+  Object.keys(raw).forEach(function (k) {
+    var mm = /^ap_save_(\d+)$/.exec(k);
+    if (!mm) return;
+    var s = +mm[1];
+    if (seen[s]) return;
+    seen[s] = 1;
+    var rawMain = raw[k];
+    if (rawMain == null) { slots.push({ slot: s, hasSave: false }); return; }
     var d = decode(rawMain);
     if (!d || !d.airline) {
       slots.push({ slot: s, hasSave: true, broken: true });
-      continue;
+      return;
     }
     var meta = null;
     try { meta = JSON.parse(raw['ap_meta_' + s] || 'null'); } catch (e) {}
@@ -172,7 +180,8 @@
       routesN: (d.routes || []).length,
       updatedAt: d.updatedAt || (meta && meta.updatedAt) || 0
     });
-  }
+  });
+  slots.sort(function (a, b) { return a.slot - b.slot; });
 
   /* ---------- 3. 组装导出包 ---------- */
   var pkg = {

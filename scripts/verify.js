@@ -1973,6 +1973,16 @@ async function req(p, opt) {
       && !/var SAVE_SLOTS/.test(fs.readFileSync(path.join(root, 'game/js/game/state_v5.1.2.js'), 'utf8'))
       && /saves-alias\.json/.test(fs.readFileSync(path.join(root, 'backend/store.js'), 'utf8'))
       && /\/\^\\\/api\\\/saves\\\/\(\\d\+\)\$\//.test(fs.readFileSync(path.join(root, 'backend/index.js'), 'utf8')), '');
+    {
+      const oneSrc = fs.readFileSync(path.join(root, 'scripts/export-bili-save.oneline.js'), 'utf8');
+      let oneOk = true;
+      try { new Function(oneSrc); } catch (e) { oneOk = false; }
+      const expSrc = fs.readFileSync(path.join(root, 'scripts/export-bili-save.js'), 'utf8');
+      check('v1.0.34 存档导出脚本支持任意机位与 Save.read 镜像兜底（一行版可正常解析）',
+        oneOk && /Save\.slotIds/.test(oneSrc) && /ap_save_/.test(oneSrc)
+        && !/s<=3; s\)/.test(expSrc) && /ap_save_/.test(expSrc.split('2. 生成可读预览')[1] || ''),
+        oneOk ? '' : 'oneline syntax error');
+    }
     check('v1.0.34 人事部自动招聘覆盖经济/财务/法务（机组之后补到达标线）',
       /O\.autoDeficit=function/.test(officeV34Src) && /O\.autoHire=function/.test(officeV34Src)
       && /Office\.autoDeficit/.test(hrV34Src) && /Office\.autoHire/.test(hrV34Src)
