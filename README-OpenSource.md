@@ -4,6 +4,8 @@
 
 [![Node.js](https://img.shields.io/badge/Node.js-%E8%BF%90%E8%A1%8C%E6%97%B6-brightgreen)](https://nodejs.org/) [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Browser-blue)](https://github.com/) [![Game base](https://img.shields.io/badge/game%20base-v5.1.2-blue)](https://www.bilibili.com/toy/Airlines-Projects/index.html) [![Local ver](https://img.shields.io/badge/local%20build-1.0.36-orange)](package.json)
 
+> **更新日志**：完整版本历史见 [CHANGELOG.md](CHANGELOG.md)（按时间顺序收录 1.0.0 → 1.0.36 共 37 个版本）；每个版本同步发布于 [GitHub Releases](https://github.com/wangming-tainanqile/AirlinesProjectsLocal/releases)。
+
 > [!IMPORTANT]
 > **本仓库不包含 `game/` 目录。** 游戏本体（含原版资源与本项目原创玩法模块）因涉及原作版权暂未开源，因此**克隆本仓库后无法直接运行游戏**。本仓库开源的是配套的后端、开发者面板、Electron 桌面壳、存档工具与 Mod 系统。若要运行完整游戏，请自行从原出处获取 game 本体并置于 `game/` 目录。详见下方「关于 game/ 未包含」说明。
 
