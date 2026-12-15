@@ -338,13 +338,47 @@ function renderPersonnel(rep) {
   const r = rep;
   $('#pr-meta').textContent = '第 ' + r.day + ' 天 · 现金 ' + money(r.cash) + ' · 近 30 天利润 ' + money(r.finance.profit);
   const research = [
-    ['行政部', r.research.hr], ['经济学', r.research.econ], ['法务部', r.research.legal]
+    ['行政部', r.research.hr], ['人事部', r.research.hrAuto], ['经济学', r.research.econ],
+    ['法务部', r.research.legal], ['劳动关系', r.research.labor], ['保险业', r.research.insure]
   ].map(x => `<tr><td class="lbl">${x[0]}</td><td>${x[1] ? 'Lv.' + x[1] : '未研究'}</td></tr>`).join('');
   $('#pr-cards').innerHTML = `
     <div class="card">
       <h3>研究（决定编制与许可）</h3>
       <table class="mini">${research}</table>
       <p>研究只给编制：经济部 / 财务部 / 法务部要在游戏「行政」页招人，产能才不为 0。</p>
+    </div>
+    <div class="card">
+      <h3>人事部 · 自动招聘（v5.1.16）</h3>
+      ${(() => {
+        const a = r.autoHire || { unlocked:false, level:0, quota:0, hired:0, lastMonth:-1 };
+        const rp = r.reports || { count:0, latest:null };
+        return `<table class="mini">
+          <tr><td class="lbl">状态</td><td>${a.unlocked ? ('Lv.' + a.level + ' · 每月上限 ' + a.quota + ' 人') : '未研究人事部'}</td></tr>
+          <tr><td class="lbl">累计自动招录</td><td>${a.hired} 人</td></tr>
+          <tr><td class="lbl">本月已执行</td><td>${a.lastMonth >= 0 ? '是（第 ' + a.lastMonth + ' 月）' : '否'}</td></tr>
+          <tr><td class="lbl">部门月报</td><td>${rp.count} 期${rp.latest ? ' · 最新第 ' + rp.latest.m + ' 月 / ' + rp.latest.depts.length + ' 个部门' : ''}</td></tr>
+        </table>`;
+      })()}
+      <p>「重置自动招聘」清掉本月标记，下次月度结算可再招一次；「清空月报」只删报告，不影响人员。</p>
+    </div>
+    <div class="card">
+      <h3>保险业（v5.1.17）</h3>
+      ${(() => {
+        const ins = r.insure || { unlocked:false, licensed:false, company:null };
+        const c = ins.company, st = ins.stats || {};
+        const modeTxt = m => m === 'self' ? '自保' : (m === 'partner' ? '合作' : '未投保');
+        return `<table class="mini">
+          <tr><td class="lbl">研究 / 牌照</td><td>${ins.unlocked ? ('Lv.' + ins.level) : '未研究'} · ${ins.licensed ? '已持牌' : '未申请'}</td></tr>
+          <tr><td class="lbl">保险子公司</td><td>${c ? (esc(c.name) + ' · ' + c.staff + ' 人 · 月成本 ' + money(c.monthly)) : '未设立'}</td></tr>
+          <tr><td class="lbl">人才市场</td><td>${c ? (c.market + ' 份简历') : '—'}</td></tr>
+          <tr><td class="lbl">补充险自保</td><td>${ins.group ? '已启用' : '未启用'}</td></tr>
+          <tr><td class="lbl">合作保司</td><td>${ins.partner || '未选择'}</td></tr>
+          <tr><td class="lbl">保单</td><td>机身 ${modeTxt(ins.policies.hull)} · 员工 ${modeTxt(ins.policies.crew)} · 乘客 ${modeTxt(ins.policies.pax)}</td></tr>
+          <tr><td class="lbl">累计保费 / 理赔</td><td>${money(st.premium || 0)} / ${money(st.claimsPaid || 0)}（${st.claimsCount || 0} 次）</td></tr>
+          <tr><td class="lbl">对外业务利润 / 自保节省</td><td>${money(st.extProfit || 0)} / ${money(st.groupSaved || 0)}</td></tr>
+        </table>`;
+      })()}
+      <p>「保险业拉满」把研究升到 Lv.5、直接持牌并补一家 8 人的保险子公司；「清空保险数据」只清保险存档，不动研究。</p>
     </div>
     <div class="card">
       <h3>在册人员</h3>
@@ -377,6 +411,35 @@ function renderPersonnel(rep) {
         <tr><td class="lbl">在账方案</td><td>${r.tax.plans.concat(r.tax.evasion).join('、') || '无'}</td></tr>
       </table>
     </div>
+    <div class="card">
+      <h3>工作环境与员工关怀（v5.1.15）</h3>
+      ${(() => {
+        const w = r.welfare || { care:0, monthly:0, head:0, items:[] };
+        return `<table class="mini">
+          <tr><td class="lbl">关怀分</td><td><b>${w.care}</b> / 100 · 敬业度 +${Math.round(w.care*0.14)} · 跳槽 ×${(1-w.care/100*0.38).toFixed(2)}</td></tr>
+          <tr><td class="lbl">月运营费</td><td>${money(w.monthly)}（在册 ${w.head} 人）</td></tr>
+          ${(w.items || []).map(x => `<tr><td class="lbl">${esc(x.name)}</td><td>Lv.${x.level} · ${money(x.per)}/人/月</td></tr>`).join('')}
+        </table>`;
+      })()}
+      <p>「关怀投入拉满 / 清零」直接改存档，不扣建设费，用于快速验证四大杠杆。</p>
+    </div>
+    <div class="card">
+      <h3>工会与罢工（v5.1.12）</h3>
+      ${(() => {
+        const u = r.union || { established:false };
+        if(!u.established) return `<p>尚未登记工会。登记后所有罢工必须先向工会申请，未经批准不得生效。</p>
+          <table class="mini"><tr><td class="lbl">在册职工</td><td>${r.crew.n + r.office.n} 人</td></tr></table>`;
+        return `<table class="mini">
+          <tr><td class="lbl">工会</td><td>${esc(u.name)} · 第 ${u.foundedDay} 天登记</td></tr>
+          <tr><td class="lbl">工会代表</td><td>${u.repN} 人 · 年活动经费 ${money(90000)}（月摊 ${money(u.monthly)}，代表无额外津贴）</td></tr>
+          <tr><td class="lbl">待批申请</td><td style="color:${u.pending ? 'var(--bad)' : 'inherit'}">${u.pending} 份</td></tr>
+          <tr><td class="lbl">生效中 / 被驳回</td><td>${u.active} / ${u.banned}</td></tr>
+          <tr><td class="lbl">程序</td><td>通知 ${u.config.noticeDays} 天 · 表决 ${Math.round(u.config.quorum*100)}% · 必要岗位 ${Math.round(u.config.essentialRatio*100)}%</td></tr>
+        </table>
+        <p>${(u.requests || []).map(x => esc(x.id) + '（' + esc(x.status) + ' · ' + esc(x.base) + '）').join('、') || '暂无罢工申请。'}</p>`;
+      })()}
+      <p>「生成调试罢工」会在己方基地造一次停工并向工会报备；批准前它对航班没有影响。</p>
+    </div>
     <div class="card" style="grid-column:1/-1">
       <h3>名册抽样（前 14 人）</h3>
       <div class="table-wrap"><table>
@@ -394,6 +457,8 @@ $('#pr-slot').onchange = () => loadPersonnel(false);
 document.querySelectorAll('[data-pr]').forEach(b => b.onclick = async () => {
   const action = b.dataset.pr;
   if (action === 'clearOffice' && !confirm('清空职能部门所有人员？\n\n工资与险金会立刻消失，产能归零；存档写入前自动备份。')) return;
+  if (action === 'clearStrikes' && !confirm('清空全部罢工与申请记录？\n\n只删记录，不影响人员与现金。')) return;
+  if (action === 'rejectAll' && !confirm('驳回全部待批罢工申请？\n\n未获批的停工将不产生运营影响。')) return;
   const slot = Number($('#pr-slot').value) || 1;
   try {
     const r = await api('/dev/personnel', { method:'POST', body: JSON.stringify({ slot, action }) });

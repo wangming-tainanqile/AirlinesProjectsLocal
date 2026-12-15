@@ -640,7 +640,7 @@ async function req(p, opt) {
     p.benefits = {};
     p.cutDay = hrDay;
   });
-  check('低薪 + 缺项 + 降薪把士气压到 32 以下', HR.morale() < 32, 'morale=' + HR.morale());
+  check('低薪 + 缺项 + 降薪把敬业度压到 32 以下', HR.morale() < 32, 'morale=' + HR.morale());
   check('极端条件下严重事故阈值下压', HR.severeBoost() > 0, 'boost=' + HR.severeBoost());
   check('极端条件下事故乘子更高', HR.riskMul() > riskBase, 'mul=' + HR.riskMul());
   check('跳槽概率随待遇恶化上升且封顶', (function(){
@@ -681,11 +681,30 @@ async function req(p, opt) {
   check('训话压低心里价位', HR.wantedPay(lp) < lpBase, 'wanted=' + HR.wantedPay(lp) + ' base=' + lpBase);
   for (let i = 0; i < 8; i++) HR.lecture(lp.id);
   check('训话累计到上限且要求有底', Math.round(lp.scold) === 6 && lp.expect >= 0.35, 'scold=' + lp.scold);
-  check('谈话铺开后严重事故阈值下压', HR.severeBoost() >= 0.1, 'boost=' + HR.severeBoost());
+  check('谈话铺开后严重事故占比封顶14%', HR.severeBoost() > 0 && HR.severeBoost() <= 0.10,
+    'boost=' + HR.severeBoost());
   check('训话计入事故乘子', HR.riskMul() > 1, 'mul=' + HR.riskMul());
+
+  /* 跳槽概率：前三次渐进下压、七五折封顶、余压退去后回升（先降后升） */
+  (function(){
+    const p = hgg.hr.staff[0];
+    const keep = { scold:p.scold, expect:p.expect, cutDay:p.cutDay, salary:p.salary, benefits:p.benefits };
+    p.salary = Math.round(p.salary/1000)*1000; p.benefits = {}; p.cutDay = 0;
+    const probe = s => { p.scold = s; p.expect = 1; return HR.resignP(p); };
+    const r0 = probe(0), r1 = probe(1), r2 = probe(2), r3 = probe(3), r6 = probe(6);
+    check('跳槽概率逐次下压', r1 <= r0 && r2 <= r1 && r3 <= r2,
+      [r0,r1,r2,r3].map(x=>x.toFixed(5)).join('/'));
+    check('跳槽概率压到七五折封顶（第3次与第6次相同）',
+      Math.abs(r3 - r0*0.75) < 1e-6 && Math.abs(r6 - r3) < 1e-6,
+      'r0='+r0.toFixed(5)+' r3='+r3.toFixed(5)+' r6='+r6.toFixed(5));
+    check('余压退去跳槽概率回升到原值', probe(0) > probe(3), '0 > 3');
+    p.scold = keep.scold; p.expect = keep.expect; p.cutDay = keep.cutDay;
+    p.salary = keep.salary; p.benefits = keep.benefits;
+  })();
+
   const scoldWas = lp.scold;
   hrDay += 1; HR.tickDay(hgg, hrDay);
-  check('谈话余压按日缓慢消退', lp.scold < scoldWas && lp.scold > scoldWas - 0.2,
+  check('谈话余压按日消退（0.15/天，不再长期卡低）', lp.scold < scoldWas && lp.scold <= scoldWas - 0.14,
     'scold=' + lp.scold + ' was=' + scoldWas);
   HR.debugResign(null);
 
@@ -1302,6 +1321,282 @@ async function req(p, opt) {
   pr = await req('/api/dev/personnel', { method: 'POST', body: JSON.stringify({ slot: 2, action: 'renewAll' }) });
   check('面板没有到期合同时给出明确回执', pr.status === 200 && /没有到期/.test(pr.body.note), pr.text.slice(0, 120));
 
+  /* 开发者面板：工会与罢工调试 */
+  const uPanel = { hour:24*120+6, cash:1e7, airline:{name:'面板工会',code:'UP'},
+    bases:{PEK:{hq:true}}, fleet:[], routes:[], research:{done:{hr:1,labor:1}}, finance:{daily:[]},
+    hr:{ staff:[0,1,2].map(i => ({ id:'UP'+i, name:'职工'+i, role:'pilot', post:1,
+      salary:30000, exp:5, skill:60, channel:'social', hired:10, types:[], benefits:{} })) } };
+  await req('/api/saves/3', { method:'PUT', body:JSON.stringify({ data:uPanel, source:'verify' }) });
+  pr = await req('/api/dev/personnel', { method:'POST', body:JSON.stringify({ slot:3, action:'establishUnion' }) });
+  check('面板登记工会并扣登记费', pr.status === 200 && pr.body.report.union.established === true
+    && pr.body.report.union.repN === 1 && pr.body.report.cash === 1e7 - 600000,
+    pr.text.slice(0, 180));
+  pr = await req('/api/dev/personnel', { method:'POST', body:JSON.stringify({ slot:3, action:'spawnStrike' }) });
+  check('面板生成调试罢工并报备工会', pr.status === 200 && pr.body.report.union.pending === 1
+    && pr.body.report.union.active === 1, pr.text.slice(0, 180));
+  pr = await req('/api/dev/personnel', { method:'POST', body:JSON.stringify({ slot:3, action:'approveAll' }) });
+  check('面板批准全部罢工申请', pr.status === 200 && pr.body.report.union.pending === 0
+    && pr.body.report.union.active === 1, pr.text.slice(0, 180));
+  pr = await req('/api/dev/personnel', { method:'POST', body:JSON.stringify({ slot:3, action:'clearStrikes' }) });
+  check('面板清空罢工与申请记录', pr.status === 200 && pr.body.report.union.strikes === 0
+    && pr.body.report.union.active === 0, pr.text.slice(0, 180));
+
+  /* ---------------- 工会与合法罢工（v5.1.12） ---------------- */
+  function unionCtx(o) {
+    o = o || {};
+    let day = o.day || 120;
+    const g = { cash: o.cash == null ? 2e7 : o.cash, rep: 60, createdAt: 1,
+      airline: { name: '工会自测', code: 'UN' }, hour: (day - 1) * 24 + 6,
+      bases: { PEK: { hq: true } }, fleet: [{ type: 'A320' }], routes: [],
+      hr: { migrated: true }, finance: { daily: [] }, stats: {}, seq: { ac: 1, route: 1 } };
+    const mathCopy = {};
+    Object.getOwnPropertyNames(Math).forEach(k => { mathCopy[k] = Math[k]; });
+    const ctx = { console, Math: mathCopy, Date, Object, Array, JSON, String, Number, isFinite,
+      U: { money: n => 'Y' + Math.round(n), esc: s => String(s),
+        clamp: (v, a, b) => v < a ? a : (v > b ? b : v), personName: () => '测试代表' } };
+    ctx.window = ctx; vm.createContext(ctx);
+    const levels = o.levels || { hr:2, labor:2, econ:1, legal:1 };
+    ctx.State = { G: g, day: () => day, log: () => {}, emit: () => {} };
+    ctx.Research = { has: id => !!levels[id], level: id => levels[id] || 0,
+      nextLevel: () => null, mult: () => 1 };
+    vm.runInContext(fs.readFileSync(path.join(root, 'game/js/data/research_v5.1.2.js'), 'utf8'), ctx);
+    vm.runInContext(fs.readFileSync(path.join(root, 'game/js/data/union_v5.1.2.js'), 'utf8'), ctx);
+    ['hr', 'union'].forEach(f => vm.runInContext(
+      fs.readFileSync(path.join(root, 'game/js/game/' + f + '_v5.1.2.js'), 'utf8'), ctx));
+    ctx._events = [];
+    ctx.Events = { active: () => ctx._events, byId: id => ctx._events.filter(e => e.id === id)[0] || null };
+    ctx.setDay = d => { day = d; g.hour = (d - 1) * 24 + 6; };
+    return ctx;
+  }
+  const ux = unionCtx(), UHR = ux.HR, UN = ux.Union, ug = ux.State.G;
+  UN.normalize(ug);
+  check('工会模块加载并为空存档补齐结构', !!UN && !!ug.union && !ug.union.established
+    && UN.monthly() === 0 && Array.isArray(ug.union.strikes), '');
+  check('研究表含劳动关系且前置行政部', !!(ux.RESEARCH_BY_ID.labor)
+    && ux.RESEARCH_BY_ID.labor.req.indexOf('hr') >= 0
+    && ux.RESEARCH_BY_ID.labor.levels.length === 3, '');
+
+  const rawStrike = UN.spawn(ug, { base:'PEK', force:true });
+  check('未建会时无序停工直接生效', rawStrike.ok && rawStrike.strike.status === 'active'
+    && UN.cancelChance('PEK', 'SHA') > 0 && UN.demMul('PEK', 'SHA') < 1, '');
+  ug.union.strikes = []; ug.union.apps = [];
+  ug.cash = 2e7;
+
+  check('职工不足三人不能登记工会', UN.canEstablish().ok === false, UN.canEstablish().msg);
+  ['pilot', 'cabin', 'maint'].forEach(r => UHR.hire({ channel:'social', role:r, post:1 }));
+  const unCash = ug.cash;
+  const est = UN.establish({ name:'测试工会' });
+  check('建会扣登记费且发起人入 HR 编制', est.ok === true && ug.cash === unCash - 600000
+    && ug.union.reps.length === 1 && ug.hr.staff.some(p => p.unionRep && p.unionRole === 'founder')
+    && UN.monthly() === 7500, JSON.stringify(est).slice(0, 160));
+  check('工会经费按年活动费摊月、代表不另收津贴',
+    UN.monthly() === Math.round(ux.UNION_RULES.dues.annual / 12)
+    && ux.UNION_RULES.dues.perRep === 0 && ux.UNION_RULES.dues.annual === 90000, '');
+
+  const filed = UN.spawn(ug, { base:'PEK', force:true });
+  const app1 = ug.union.apps.filter(a => a.strikeId === filed.strike.id)[0];
+  check('建会后罢工先报工会、未批不生效', filed.ok && filed.strike.status === 'filing'
+    && !!app1 && app1.status === 'pending' && UN.cancelChance('PEK', 'SHA') === 0, '');
+  app1.voteYes = 1; app1.voteNo = 9;
+  const invalid = UN.decide(app1.id, 'approve');
+  check('表决不达门槛时批准无效', invalid.decision === 'invalid'
+    && filed.strike.status === 'banned' && UN.cancelChance('PEK', 'SHA') === 0, '');
+
+  const legalSpawn = UN.spawn(ug, { base:'PEK', force:true });
+  const app2 = ug.union.apps.filter(a => a.strikeId === legalSpawn.strike.id)[0];
+  const approved = UN.decide(app2.id, 'approve');
+  check('批准后进入通知期并重算截止日', approved.decision === 'approve'
+    && legalSpawn.strike.status === 'scheduled' && legalSpawn.strike.legal === true
+    && legalSpawn.strike.endDay > legalSpawn.strike.startDay, '');
+  ux.setDay(legalSpawn.strike.startDay);
+  UN.tickDay(ug, legalSpawn.strike.startDay);
+  check('通知期结束后合法停工才生效并计成本', legalSpawn.strike.status === 'active'
+    && UN.cancelChance('PEK', 'SHA') > 0 && UN.demMul('PEK', 'SHA') < 1
+    && legalSpawn.strike.effectApplied === 1, '');
+
+  const pvLow = UN.cooptPreview(legalSpawn.strike.id, { pay:0, benefits:[], talk:[] });
+  const pvHigh = UN.cooptPreview(legalSpawn.strike.id,
+    { pay:0.2, benefits:['fund'], talk:['apology','recognition'] });
+  check('加薪险金承诺显著提高招安成功率', pvLow.ok && pvHigh.ok
+    && pvHigh.pct - pvLow.pct >= 30 && pvHigh.cost > pvLow.cost
+    && pvHigh.afterSupport < pvLow.afterSupport,
+    pvLow.pct + '% → ' + pvHigh.pct + '% / ' + pvLow.cost + ' → ' + pvHigh.cost);
+  ux.Math.random = () => 0;
+  const co = UN.coopt(legalSpawn.strike.id,
+    { pay:0.2, benefits:['fund'], talk:['apology','recognition'] });
+  const newRep = ug.hr.staff.filter(p => p.channel === 'coopt')[0];
+  check('招安成功转为玩家阵营工会代表', co.ok && co.success === true && !!newRep
+    && newRep.role === 'union' && newRep.unionRep === true && newRep.salary > 0
+    && ug.union.reps.length === 2 && legalSpawn.strike.status === 'settled'
+    && UN.cancelChance('PEK', 'SHA') === 0, JSON.stringify(newRep || {}).slice(0, 160));
+
+  const failSpawn = UN.spawn(ug, { base:'PEK', force:true });
+  const beforeFail = UN.cooptPreview(failSpawn.strike.id, { pay:0.05 }).chance;
+  ux.Math.random = () => 0.999;
+  const failed = UN.coopt(failSpawn.strike.id, { pay:0.05 });
+  const afterFail = UN.cooptPreview(failSpawn.strike.id, { pay:0.05 }).chance;
+  check('招安失败扣钱并留下戒心', failed.ok === false && failed.success === false
+    && failed.cost > 0 && afterFail < beforeFail
+    && failSpawn.strike.leader.suspicion > 0, beforeFail + ' → ' + afterFail);
+  ux.Math.random = () => 0.5;
+
+  const bp = UN.bargainPreview(failSpawn.strike.id, { pay:0.2, benefits:['fund'] });
+  const sup0 = failSpawn.strike.support;
+  const barg = UN.bargain(failSpawn.strike.id, { pay:0.2, benefits:['fund'] });
+  check('集体谈判压低支持率并给全员加薪', bp.ok && barg.ok
+    && failSpawn.strike.support < sup0 && ug.hr.staff.some(p => p.salary > 0)
+    && ug.union.stats.bargains === 1, sup0 + ' → ' + failSpawn.strike.support);
+
+  const rejectSpawn = UN.spawn(ug, { base:'PEK', force:true });
+  const app3 = ug.union.apps.filter(a => a.strikeId === rejectSpawn.strike.id)[0];
+  UN.decide(app3.id, 'reject', '未提供通知期');
+  check('驳回后停工不得生效', rejectSpawn.strike.status === 'banned'
+    && UN.cancelChance('PEK', 'SHA') === 0 && app3.reason === '未提供通知期', '');
+
+  ux._events.push({ id:'EV1', art:'strike', name:'机场罢工（测试）', codes:['PEK'],
+    cancel:0.3, demLocal:-0.5, demRegion:-0.1, demGlobal:0 });
+  UN.tickDay(ug, ux.State.day() + 1);
+  const extApp = ug.union.apps.filter(a => a.ref === 'EV1')[0];
+  check('外部势力在己方基地停工也要报备且未批无效', !!extApp
+    && ux._events[0].cancel === 0 && ux._events[0].unionFiled === true, '');
+  UN.decide(extApp.id, 'approve');
+  check('外部报备获批后恢复原影响', ux._events[0].cancel === 0.3, '');
+
+  const cfg = UN.setConfig({ noticeDays:99, quorum:0.95, essentialRatio:0.01 });
+  check('工会规则按合法区间收敛', cfg.ok && cfg.config.noticeDays === 21
+    && cfg.config.quorum === 0.7 && cfg.config.essentialRatio === 0.2, JSON.stringify(cfg.config));
+
+  const unionSrcLocal = fs.readFileSync(path.join(root, 'game/js/game/union_v5.1.2.js'), 'utf8');
+  const stateSrcLocal = fs.readFileSync(path.join(root, 'game/js/game/state_v5.1.2.js'), 'utf8');
+  const simSrcLocal = fs.readFileSync(path.join(root, 'game/js/game/sim_v5.1.2.js'), 'utf8');
+  const htmlLocal = fs.readFileSync(path.join(root, 'game/index.html'), 'utf8');
+  const backendSrcLocal = fs.readFileSync(path.join(root, 'backend/index.js'), 'utf8');
+  check('工会状态机接线到存档与每日推进',
+    /Union\.normalize\(G\)/.test(stateSrcLocal) && /Union\.monthly\(G\)/.test(stateSrcLocal)
+    && /Union\.demMul\(o\.from,o\.to\)/.test(stateSrcLocal)
+    && /Union\.tickDay\(g,dayIdx\)/.test(simSrcLocal)
+    && /Union\.cancelChance\(r\.from,r\.to\)/.test(simSrcLocal), '');
+  check('行政页与事件分发含工会入口',
+    /function unionSec/.test(viewsSrcLocal) && /UI\.openCoopt=function/.test(viewsSrcLocal)
+    && /case 'union-establish'/.test(appSrcLocal) && /case 'union-decide'/.test(appSrcLocal)
+    && /case 'union-open'/.test(appSrcLocal), '');
+  check('工会脚本与规则表已接入页面',
+    htmlLocal.includes('data/union_v5.1.2.js') && htmlLocal.includes('game/union_v5.1.2.js'), '');
+  check('开发者面板支持工会调试操作',
+    /establishUnion/.test(backendSrcLocal) && /spawnStrike/.test(backendSrcLocal)
+    && /data-pr="establishUnion"/.test(fs.readFileSync(path.join(root, 'devtools/index.html'), 'utf8')), '');
+  check('HR 提供工会岗位与招安入册通道',
+    /key:'union', name:'工会代表', need:0/.test(hrSrc)
+    && /H\.enroll=function/.test(hrSrc) && /coopt/.test(hrSrc), '');
+
+  /* ---------------- 行政规模编制 + 工作环境关怀（v5.1.15） ---------------- */
+  function welfareCtx(o) {
+    o = o || {};
+    let day = o.day || 120;
+    const g = { cash: o.cash == null ? 5e8 : o.cash, rep: 60, createdAt: 1,
+      airline: { name: '关怀自测', code: 'WF' }, hour: (day - 1) * 24 + 6,
+      bases: { PEK: { hq: true } },
+      fleet: Array.from({ length: o.fleet || 1 }, () => ({ type: 'A320' })),
+      routes: Array.from({ length: o.routes || 1 }, (_, i) => ({ id: 'R' + i, from: 'PEK', to: 'SHA' })),
+      subs: o.subs || [], stock: o.stock || null,
+      hr: { migrated: true }, office: null, tax: null, finance: { daily: [] }, stats: {},
+      seq: { ac: 1, route: 1 } };
+    const mathCopy = {};
+    Object.getOwnPropertyNames(Math).forEach(k => { mathCopy[k] = Math[k]; });
+    const ctx = { console, Math: mathCopy, Date, Object, Array, JSON, String, Number, isFinite,
+      U: { money: n => 'Y' + Math.round(n), esc: s => String(s),
+        clamp: (v, a, b) => v < a ? a : (v > b ? b : v), personName: () => '测试人',
+        rng: seed => { let a = 0; const s = String(seed); for (let i = 0; i < s.length; i++) a = (a * 31 + s.charCodeAt(i)) >>> 0;
+          return () => { a = (a * 1103515245 + 12345) >>> 0; return a / 4294967296; }; } } };
+    ctx.window = ctx; vm.createContext(ctx);
+    const levels = o.levels || { hr: 2, labor: 2, econ: 2, legal: 2 };
+    ctx.State = { G: g, day: () => day, log: () => {}, emit: () => {} };
+    ctx.Research = { has: id => !!levels[id], level: id => levels[id] || 0,
+      nextLevel: () => null, mult: () => 1 };
+    ['game/js/data/research_v5.1.2.js','game/js/data/union_v5.1.2.js','game/js/data/welfare_v5.1.2.js']
+      .forEach(f => vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx));
+    ['hr','office','union'].forEach(f => vm.runInContext(
+      fs.readFileSync(path.join(root, 'game/js/game/' + f + '_v5.1.2.js'), 'utf8'), ctx));
+    ctx._events = [];
+    ctx.Events = { active: () => ctx._events, byId: id => ctx._events.filter(e => e.id === id)[0] || null };
+    ctx.setDay = d => { day = d; g.hour = (d - 1) * 24 + 6; };
+    return ctx;
+  }
+
+  const wf = welfareCtx({ fleet: 137, routes: 243, subs: [{}, {}, {}], stock: { listed: true, extras: [{ listed: true }, { listed: true }] } });
+  const WFHR = wf.HR, WFOF = wf.Office, WFUN = wf.Union, wfg = wf.State.G;
+  const scale = WFOF.scale(wfg);
+  check('规模统计覆盖机队/航线/子公司/上市', scale.fleet === 137 && scale.routes === 243
+    && scale.subs === 3 && scale.listed === 3, JSON.stringify(scale));
+  const small = welfareCtx({});
+  const smallCap = small.Office.cap('econ');
+  check('大公司职能编制显著高于小公司', WFOF.cap('econ') > smallCap * 2
+    && WFOF.cap('legal') > small.Office.cap('legal') * 2,
+    'econ ' + smallCap + ' → ' + WFOF.cap('econ') + ' / legal ' + small.Office.cap('legal') + ' → ' + WFOF.cap('legal'));
+  check('法务编制额外看子公司与上市', WFOF.scaleAdd('legal', wfg) > WFOF.scaleAdd('fin', wfg),
+    'legal=' + WFOF.scaleAdd('legal', wfg) + ' fin=' + WFOF.scaleAdd('fin', wfg));
+  check('编制上限至少容纳已在岗的人', (function(){
+    WFOF.hire(WFOF.market().cands.filter(c => c.dept === 'econ')[0].id);
+    return WFOF.cap('econ') >= WFOF.staffOf('econ').length;
+  })(), '');
+
+  /* 关怀分四大杠杆 */
+  WFHR.normalize(wfg);
+  check('关怀系统为空档补齐四级结构', !!wfg.hr.welfare
+    && WFHR.welfareItems().length === 4 && WFHR.careScore() === 0
+    && WFHR.welfareItems().every(x => x.level === 0), JSON.stringify(wfg.hr.welfare));
+  ['pilot','cabin','maint'].forEach(r => WFHR.hire({ channel:'social', role:r, post:1 }));
+  const wfPerson = () => wfg.hr.staff[0];
+  const wfBase = { morale: WFHR.morale(), risk: WFHR.riskMul(),
+    resign: WFHR.resignP(wfPerson()), severe: WFHR.severeBoost() };
+  const cashBefore = wfg.cash;
+  const up = WFHR.setWelfare('office', 3);
+  check('建设关怀项目扣一次性费用并升到目标级', up.ok === true
+    && wfg.cash === cashBefore - up.cost && up.cost > 0 && WFHR.careLevel('office') === 3
+    && WFHR.careScore() === 25, JSON.stringify(up));
+  ['dining','health','leave'].forEach(k => WFHR.setWelfare(k, 3));
+  check('四项满级把关怀分拉到 100', WFHR.careScore() === 100 && WFHR.welfareItems().every(x => x.maxed), '');
+  check('关怀分抬高敬业度', WFHR.morale() > wfBase.morale,
+    wfBase.morale + ' → ' + WFHR.morale());
+  check('关怀分压低跳槽概率', WFHR.resignP(wfPerson()) < wfBase.resign,
+    wfBase.resign.toFixed(5) + ' → ' + WFHR.resignP(wfPerson()).toFixed(5));
+  check('关怀分压低事故乘子与严重事故上浮', WFHR.riskMul() <= wfBase.risk
+    && WFHR.severeBoost() <= wfBase.severe, 'risk ' + wfBase.risk + ' → ' + WFHR.riskMul());
+  check('关怀月费按在册人数计', WFHR.welfareMonthly(wfg) > 0
+    && WFHR.welfareSummary(wfg).monthly === WFHR.welfareMonthly(wfg), 'monthly=' + WFHR.welfareMonthly(wfg));
+  const down = WFHR.setWelfare('leave', 0);
+  check('降级不退款但把关怀分拉回', down.ok === true && down.cost === 0
+    && WFHR.careScore() === 75, 'care=' + WFHR.careScore());
+
+  /* 关怀 → 工会罢工联动 */
+  const wg2 = welfareCtx({ fleet: 1, routes: 1 });
+  const WH = wg2.HR, WU = wg2.Union, g2 = wg2.State.G;
+  WH.hire({ channel:'social', role:'pilot', post:1 });
+  WH.hire({ channel:'social', role:'cabin', post:1 });
+  WH.hire({ channel:'social', role:'maint', post:1 });
+  WU.normalize(g2);
+  WU.establish({ name:'关怀测试工会' });
+  const st0 = WU.spawn(g2, { base:'PEK', force:true, support:0.9 }).strike;
+  const supp0 = st0.support;
+  ['office','dining','health','leave'].forEach(k => WH.setWelfare(k, 3));
+  const st1 = WU.spawn(g2, { base:'PEK', force:true, support:0.9 }).strike;
+  check('关怀分压低罢工支持度（相同诉求下）', st1.support < supp0,
+    supp0 + ' → ' + st1.support);
+
+  const wfSrc = fs.readFileSync(path.join(root, 'game/js/game/hr_v5.1.2.js'), 'utf8');
+  const wfRulesSrc = fs.readFileSync(path.join(root, 'game/js/data/welfare_v5.1.2.js'), 'utf8');
+  check('关怀规则表集中配置四项目与六大系数', /window\.WELFARE_RULES/.test(wfRulesSrc)
+    && /resignMul/.test(wfRulesSrc) && /strikeMul/.test(wfRulesSrc), '');
+  check('关怀脚本已接入页面且 UI 有入口',
+    fs.readFileSync(path.join(root, 'game/index.html'), 'utf8').includes('data/welfare_v5.1.2.js')
+    && /data-act="hr-welfare-up"/.test(fs.readFileSync(path.join(root, 'game/js/ui/views_v5.1.2.js'), 'utf8'))
+    && /case 'hr-welfare-up'/.test(fs.readFileSync(path.join(root, 'game/js/app_v5.1.2.js'), 'utf8')), '');
+  check('月成本计入关怀运营费', /HR\.welfareMonthly/.test(
+    fs.readFileSync(path.join(root, 'game/js/game/state_v5.1.2.js'), 'utf8')), '');
+  check('后端面板提供关怀快照与调试操作',
+    /function welfareReport/.test(backendSrcLocal) && /welfareMax/.test(backendSrcLocal)
+    && /data-pr="welfareMax"/.test(fs.readFileSync(path.join(root, 'devtools/index.html'), 'utf8')), '');
+
   /* ---------------- 存档找回（desktop/adopt.js） ----------------
      换 exe 目录导致本目录空档 → 从同级旧目录只读复制回来，源文件不动。 */
   const Adopt = require('../desktop/adopt');
@@ -1368,7 +1663,115 @@ async function req(p, opt) {
     /H\.candidates=function/.test(hrSrc) && /H\.refreshCandidates/.test(hrSrc)
     && /opt\.candidate/.test(hrSrc), '');
 
+  /* v5.1.16：人事部自动招聘 / 部门月报 / 分红说明（运行时回归见 test-v516-fixes.js） */
+  const rdSrc = fs.readFileSync(path.join(root, 'game/js/data/research_v5.1.2.js'), 'utf8');
+  const hrV16Src = fs.readFileSync(path.join(root, 'game/js/game/hr_v5.1.2.js'), 'utf8');
+  const reportSrc = fs.readFileSync(path.join(root, 'game/js/game/report_v5.1.2.js'), 'utf8');
+  const simV16Src = fs.readFileSync(path.join(root, 'game/js/game/sim_v5.1.2.js'), 'utf8');
+  const idxSrc = fs.readFileSync(path.join(root, 'game/index.html'), 'utf8');
+  const backendV16Src = fs.readFileSync(path.join(root, 'backend/index.js'), 'utf8');
+  check('v5.1.16 研究树含人事部五级',
+    /id:'hrAuto'/.test(rdSrc) && /name:'人事部'/.test(rdSrc) && /req:\['hr'\]/.test(rdSrc)
+    && (rdSrc.match(/id:'hrAuto'[\s\S]{0,2200}?levels:\[/g)||[]).length===1
+    && /quota:1[\s\S]*?quota:2[\s\S]*?quota:3[\s\S]*?quota:4[\s\S]*?quota:5/.test(rdSrc), '');
+  check('v5.1.16 HR 自动招聘按缺口、月度去重、付招聘费',
+    /H\.autoRecruit=function/.test(hrV16Src) && /H\.autoPolicy=function/.test(hrV16Src)
+    && /function deficitSlots/.test(hrV16Src) && /s\.autoLastMonth===month/.test(hrV16Src)
+    && /s\.stats\.autoHired/.test(hrV16Src) && /g\.cash=Math\.round\(g\.cash-fee\)/.test(hrV16Src), '');
+  check('v5.1.16 自动招聘接入月度结算',
+    /HR\.autoRecruit\(g,dayIdx\)/.test(simV16Src) && /DeptReport\.build\(g,dayIdx,taxOut\)/.test(simV16Src), '');
+  check('v5.1.16 部门月报模块按部门生成且留 24 期',
+    /window\.DeptReport=R/.test(reportSrc) && /R\.build=function/.test(reportSrc)
+    && /card\('hr','行政部/.test(reportSrc) && /card\('hrAuto'/.test(reportSrc)
+    && /card\('econ'/.test(reportSrc) && /card\('fin'/.test(reportSrc)
+    && /card\('legal'/.test(reportSrc) && /card\('union'/.test(reportSrc)
+    && /slice\(-24\)/.test(reportSrc), '');
+  check('v5.1.16 老档补 reports 结构',
+    /reports: null/.test(stateSrcLocal) && /DeptReport\.normalize\(G\)/.test(stateSrcLocal), '');
+  check('v5.1.16 报告脚本已在 index 加载', /game\/report_v5\.1\.2\.js/.test(idxSrc), '');
+  check('v5.1.16 分红说明写清自动到账与条件',
+    /分红说明/.test(viewsSrc) && /自动到账 · 无需点击领取/.test(viewsSrc)
+    && /上市满 180 天/.test(viewsSrc) && /净利润的 30%/.test(viewsSrc)
+    && /每日自动到账 · 无需点击领取/.test(viewsSrc), '');
+  check('v5.1.16 后端开发者面板暴露人事部与月报',
+    /hrAuto: researchLv\(d,'hrAuto'\)/.test(backendV16Src)
+    && /autoHire:/.test(backendV16Src) && /reports:/.test(backendV16Src)
+    && /action === 'autoReset'/.test(backendV16Src) && /action === 'clearReports'/.test(backendV16Src), '');
+
+  /* v5.1.17：保险业 / 自保 / 合作保司（运行时回归见 test-v517-insure.js） */
+  const insDataSrc = fs.readFileSync(path.join(root, 'game/js/data/insurance_v5.1.2.js'), 'utf8');
+  const insSrc = fs.readFileSync(path.join(root, 'game/js/game/insure_v5.1.2.js'), 'utf8');
+  const accidentV17Src = fs.readFileSync(path.join(root, 'game/js/game/accident_v5.1.2.js'), 'utf8');
+  const devIdxSrc = fs.readFileSync(path.join(root, 'devtools/index.html'), 'utf8');
+  const devAppSrc = fs.readFileSync(path.join(root, 'devtools/app.js'), 'utf8');
+  check('v5.1.17 研究树含保险业五级',
+    /id:'insure'/.test(rdSrc) && /name:'保险业'/.test(rdSrc)
+    && /cap:8, group:0\.72, own:0\.84, agency:80000/.test(rdSrc)
+    && /cap:36, group:0\.48, own:0\.60, agency:230000/.test(rdSrc)
+    && /cost:160[\s\S]*?cost:200[\s\S]*?cost:260[\s\S]*?cost:330[\s\S]*?cost:430/.test(rdSrc), '');
+  check('v5.1.17 保险规则数据齐备',
+    /window\.INSURANCE_RULES/.test(insDataSrc)
+    && /license:\s*\{[\s\S]*?cost:\s*12000000[\s\S]*?minNetWorth:\s*80000000/.test(insDataSrc)
+    && /setupCost:\s*50000000/.test(insDataSrc)
+    && (insDataSrc.match(/\{\s*key:'(actuary|underwrite|claims|sales)'/g) || []).length === 4
+    && (insDataSrc.match(/\{\s*id:'(taihe|anlan|yuanhang|dinghui)'/g) || []).length === 4
+    && /policies:\s*\{[\s\S]*?hull:[\s\S]*?crew:[\s\S]*?pax:/.test(insDataSrc), '');
+  check('v5.1.17 保险模块 API 完整',
+    /window\.Insure = I/.test(insSrc)
+    && /I\.applyLicense = function/.test(insSrc) && /I\.foundCompany = function/.test(insSrc)
+    && /I\.hire = function/.test(insSrc) && /I\.fire = function/.test(insSrc)
+    && /I\.setGroup = function/.test(insSrc) && /I\.setPolicy = function/.test(insSrc)
+    && /I\.setPartner = function/.test(insSrc) && /I\.settleAccident = function/.test(insSrc)
+    && /I\.settleMonthly = function/.test(insSrc) && /I\.summary = function/.test(insSrc), '');
+  check('v5.1.17 牌照与保险子公司流程',
+    /I\.canLicense = function/.test(insSrc) && /I\.canFound = function/.test(insSrc)
+    && /s\.licensed = true/.test(insSrc) && /I\.foundCompany = function/.test(insSrc)
+    && /g\.cash = Math\.round\(g\.cash - c\.cost\)/.test(insSrc)
+    && /最多 1 家/.test(insSrc), '');
+  check('v5.1.17 保险公司需要雇人：承保能力来自核保与精算',
+    /pw\.underwrite \* \(cr\.perUnderwrite \|\| 0\) \+ pw\.actuary \* \(cr\.perActuary \|\| 0\)/.test(insSrc)
+    && /function capStaff/.test(insSrc) && /capStaff\(\)/.test(insSrc)
+    && /function powers\(g\)/.test(insSrc) && /function staffOf\(g\)/.test(insSrc), '');
+  check('v5.1.17 补充险自保接入 HR 险金与敬业度',
+    /window\.Insure&&window\.Insure\.groupActive/.test(hrV16Src)
+    && /window\.Insure\.groupFactor\(\)/.test(hrV16Src)
+    && /自保补充福利，感知略好/.test(hrV16Src)
+    && /I\.groupActive = function/.test(insSrc) && /I\.groupFactor = function/.test(insSrc), '');
+  check('v5.1.17 事故理赔接入 Accident 并冲减成本',
+    /Insure\.settleAccident\(g,acc,a\)/.test(accidentV17Src)
+    && /acc\.ins = \{ hull: pay\.hull/.test(insSrc)
+    && /g\.stats\.cost = Math\.max\(0, \(\+g\.stats\.cost \|\| 0\) - total\)/.test(insSrc)
+    && /claimsPaid \+= total/.test(insSrc), '');
+  check('v5.1.17 月度结算与员工成本接入 Sim / State',
+    /Insure\.settleMonthly\(g,dayIdx\)/.test(simV16Src) && /if\(insOut\) cost\+=insOut;/.test(simV16Src)
+    && /Insure\.tickDay\(g,dayIdx\)/.test(simV16Src)
+    && /Insure\.monthly\(G\)/.test(stateSrcLocal), '');
+  check('v5.1.17 研究完成触发 insure 事件',
+    (fs.readFileSync(path.join(root, 'game/js/game/research_v5.1.2.js'), 'utf8')
+      .match(/if\(id==='insure'\) State\.emit\('insure'\)/g) || []).length >= 2, '');
+  check('v5.1.17 新档与老档补齐 insure 结构',
+    /insure: null/.test(stateSrcLocal)
+    && (stateSrcLocal.match(/Insure\.normalize\(G\)/g) || []).length >= 2, '');
+  check('v5.1.17 index 加载保险脚本并提供侧栏入口与视图容器',
+    /js\/data\/insurance_v5\.1\.2\.js/.test(idxSrc) && /js\/game\/insure_v5\.1\.2\.js/.test(idxSrc)
+    && /data-view="insure"/.test(idxSrc) && /id="view-insure"/.test(idxSrc)
+    && /id="insure-body"/.test(idxSrc), '');
+  check('v5.1.17 保险页面、人才市场与操作按钮',
+    /UI\.renderInsure=function/.test(viewsSrc) && /UI\.openInsureMarket=function/.test(viewsSrc)
+    && /insure:'renderInsure'/.test(viewsSrc) && /data-act="insure-policy"/.test(viewsSrc)
+    && /data-act="insure-group"/.test(viewsSrc) && /data-act="insure-market"/.test(viewsSrc), '');
+  check('v5.1.17 部门月报含保险子公司，app 分发保险事件',
+    /card\('insure','保险子公司'/.test(reportSrc) && /insure:\{hired:num/.test(reportSrc)
+    && /case 'insure-license'/.test(fs.readFileSync(path.join(root, 'game/js/app_v5.1.2.js'), 'utf8'))
+    && /if\(type==='insure'\)/.test(fs.readFileSync(path.join(root, 'game/js/app_v5.1.2.js'), 'utf8')), '');
+  check('v5.1.17 后端与开发者面板暴露保险业',
+    /insure: researchLv\(d,'insure'\)/.test(backendV16Src)
+    && /function insuranceReport\(d\)/.test(backendV16Src)
+    && /action === 'insureMax'/.test(backendV16Src) && /action === 'insureClear'/.test(backendV16Src)
+    && /data-pr="insureMax"/.test(devIdxSrc) && /保险业（v5\.1\.17）/.test(devAppSrc), '');
+
   /* v5.1.9：姓名分布 / 人才市场补录 / 反垄断（完整运行时测试见 npm run verify:v519） */
+
   const utilV9Src = fs.readFileSync(path.join(root, 'game/js/core/util_v5.1.2.js'), 'utf8');
   const officeV9Src = fs.readFileSync(path.join(root, 'game/js/game/office_v5.1.2.js'), 'utf8');
   const rivalsV9Src = fs.readFileSync(path.join(root, 'game/js/game/rivals_v5.1.2.js'), 'utf8');

@@ -115,6 +115,91 @@ function contractOf(p, day){
   const left = (Number(c.end) || 0) - day;
   return { state: left < 0 ? 'expired' : (left <= 60 ? 'due' : 'ok'), left };
 }
+/* v5.1.12：工会快照（后端只读 JSON，不加载游戏脚本） */
+function unionRaw(d){
+  if(!d.union || typeof d.union !== 'object') {
+    d.union = { established:false, name:'', reps:[], strikes:[], apps:[], seq:1,
+      config:{ noticeDays:7, quorum:0.5, essentialRatio:0.34 },
+      stats:{}, log:[] };
+  }
+  const u = d.union;
+  if(!Array.isArray(u.reps)) u.reps = [];
+  if(!Array.isArray(u.strikes)) u.strikes = [];
+  if(!Array.isArray(u.apps)) u.apps = [];
+  if(!Array.isArray(u.log)) u.log = [];
+  if(!u.stats || typeof u.stats !== 'object') u.stats = {};
+  if(!u.config || typeof u.config !== 'object') u.config = { noticeDays:7, quorum:0.5, essentialRatio:0.34 };
+  if(!Number.isFinite(u.seq)) u.seq = 1;
+  return u;
+}
+function unionReport(d, day){
+  const u = d && d.union && typeof d.union === 'object' ? d.union : null;
+  if(!u || !u.established) return { established:false, pending:0, active:0, banned:0, repN:0,
+    monthly:0, strikes:0, apps:0, name:'' };
+  const strikes = Array.isArray(u.strikes) ? u.strikes : [];
+  const apps = Array.isArray(u.apps) ? u.apps : [];
+  const cfg = u.config && typeof u.config === 'object' ? u.config
+    : { noticeDays:7, quorum:0.5, essentialRatio:0.34 };
+  return {
+    established:true, name:String(u.name || ''), foundedDay:Number(u.foundedDay) || 0,
+    repN:(u.reps || []).length,
+    monthly:Math.round(90000 / 12 + (u.reps || []).length * 0),
+    pending:apps.filter(a => a && a.status === 'pending').length,
+    active:strikes.filter(s => s && ['filing','scheduled','active'].indexOf(s.status) >= 0).length,
+    banned:strikes.filter(s => s && s.status === 'banned').length,
+    strikes:strikes.length, apps:apps.length,
+    config:cfg,
+    sample:strikes.slice(0,3).map(s => ({ id:s.id, base:s.base, status:s.status,
+      leader:s.leader && s.leader.name, support:s.support })),
+    requests:apps.slice(0,5).map(a => ({ id:a.id, from:a.from, status:a.status,
+      base:a.base, voteYes:a.voteYes, voteNo:a.voteNo }))
+  };
+}
+
+/* v5.1.15：工作环境关怀快照（后端只读 JSON，按在册人数估算月费） */
+function welfareReport(d){
+  const ITEMS = [
+    { key:'office', name:'办公与值勤环境', cost:[0,1800000,4200000,9000000], per:[0,260,620,1300] },
+    { key:'dining', name:'餐饮与通勤',     cost:[0,1200000,3000000,6600000], per:[0,220,520,1100] },
+    { key:'health', name:'健康与体检',     cost:[0,1500000,3600000,7800000], per:[0,240,560,1200] },
+    { key:'leave',  name:'休假与团建',     cost:[0,900000,2400000,5400000],  per:[0,180,440,950] }
+  ];
+  const hr = (d && d.hr) || {}, w = (hr.welfare && typeof hr.welfare === 'object') ? hr.welfare : {};
+  const n = Array.isArray(hr.staff) ? hr.staff.length : 0;
+  let sum = 0, monthly = 0;
+  const items = ITEMS.map(it => {
+    const lv = Math.max(0, Math.min(3, Math.floor(Number(w[it.key]) || 0)));
+    sum += lv; monthly += (it.per[lv] || 0) * n;
+    return { key:it.key, name:it.name, level:lv, per:(it.per[lv] || 0) };
+  });
+  return { care:Math.round(sum / (ITEMS.length * 3) * 100), monthly:Math.round(monthly),
+    head:n, items };
+}
+
+/* v5.1.17：保险业快照（后端只读 JSON，不加载游戏脚本） */
+function insuranceReport(d){
+  const ins = (d && d.insure && typeof d.insure === 'object') ? d.insure : {};
+  const lv = researchLv(d, 'insure');
+  const co = (ins.company && typeof ins.company === 'object') ? ins.company : null;
+  const staff = co && Array.isArray(co.staff) ? co.staff : [];
+  const st = (ins.stats && typeof ins.stats === 'object') ? ins.stats : {};
+  const pol = (ins.policies && typeof ins.policies === 'object') ? ins.policies : {};
+  const modeOf = k => (pol[k] && (pol[k].mode === 'partner' || pol[k].mode === 'self')) ? pol[k].mode : 'off';
+  return {
+    unlocked: lv > 0, level: lv, licensed: !!ins.licensed, licDay: Math.round(Number(ins.licDay) || 0),
+    company: co ? { name: co.name || '', foundedDay: Math.round(Number(co.foundedDay) || 0),
+      staff: staff.length, monthly: payrollOf(staff),
+      market: (co.market && Array.isArray(co.market.cands)) ? co.market.cands.length : 0 } : null,
+    group: !!ins.group, partner: ins.partner || '',
+    policies: { hull: modeOf('hull'), crew: modeOf('crew'), pax: modeOf('pax') },
+    stats: {
+      premium: Math.round(Number(st.premium) || 0), claimsPaid: Math.round(Number(st.claimsPaid) || 0),
+      claimsCount: Math.round(Number(st.claimsCount) || 0), extProfit: Math.round(Number(st.extProfit) || 0),
+      groupSaved: Math.round(Number(st.groupSaved) || 0)
+    }
+  };
+}
+
 function personnelReport(d){
   const day = saveDay(d);
   const hr = (d && d.hr) || {}, off = (d && d.office) || {}, tax = (d && d.tax) || {};
@@ -135,7 +220,24 @@ function personnelReport(d){
   }), { rev:0, cost:0 });
   return {
     day, cash: Number(d && d.cash) || 0,
-    research: { hr: researchLv(d,'hr'), econ: researchLv(d,'econ'), legal: researchLv(d,'legal') },
+    research: { hr: researchLv(d,'hr'), hrAuto: researchLv(d,'hrAuto'),
+      insure: researchLv(d,'insure'),
+      econ: researchLv(d,'econ'), legal: researchLv(d,'legal'), labor: researchLv(d,'labor') },
+    insure: insuranceReport(d),
+    autoHire: (() => {
+      const lv = researchLv(d, 'hrAuto');
+      const st = (d.hr && d.hr.stats) || {};
+      const QUOTA = [0,1,2,3,4,5][Math.min(5, Math.max(0, lv))] || 0;
+      return { unlocked: lv > 0, level: lv, quota: QUOTA,
+        hired: Math.round(Number(st.autoHired) || 0),
+        lastMonth: Number(d.hr && d.hr.autoLastMonth) || -1 };
+    })(),
+    reports: (() => {
+      const ms = (d.reports && Array.isArray(d.reports.months)) ? d.reports.months : [];
+      const last = ms[ms.length - 1] || null;
+      return { count: ms.length, latest: last ? { m:last.m, day:last.day,
+        depts:(last.deps||[]).map(x => ({key:x.key,name:x.name,lines:(x.lines||[]).length})) } : null };
+    })(),
     crew: { n: crew.length, monthly: payrollOf(crew) },
     office: { n: office.length, byDept, monthly: payrollOf(office),
       market: off.market ? { month: off.market.month || '', cands: (off.market.cands || []).length } : null },
@@ -149,6 +251,8 @@ function personnelReport(d){
     },
     finance: { rev: Math.round(last.rev), cost: Math.round(last.cost),
       profit: Math.round(last.rev - last.cost), days: days.length },
+    welfare: welfareReport(d),
+    union: unionReport(d, day),
     people: crew.slice(0, 6).map(p => ({
       id:p.id, name:p.name, kind:'crew', role:p.role, post:p.post,
       salary:p.salary, contract:contractOf(p, day).state
@@ -236,6 +340,141 @@ function personnelAction(d, action, body){
       added.push(DEPT_NAME[k]);
     });
     return { ok:true, note: added.length ? ('补录 ' + added.join('、') + ' 各 1 人') : '各部门已满编或未解锁' };
+  }
+  /* ---- v5.1.15 工作环境调试 ---- */
+  if(action === 'welfareMax' || action === 'welfareClear'){
+    if(!hr.welfare || typeof hr.welfare !== 'object') hr.welfare = {};
+    const lv = action === 'welfareMax' ? 3 : 0;
+    ['office','dining','health','leave'].forEach(k => { hr.welfare[k] = lv; });
+    const w = welfareReport(d);
+    return { ok:true, note:(lv ? '四项关怀全部拉满（关怀分 '+w.care+'）' : '关怀投入已清零') +
+      ' · 月费 ' + w.monthly.toLocaleString('en-US') };
+  }
+  /* ---- v5.1.12 工会调试 ---- */
+  const un = unionRaw(d);
+  if(action === 'establishUnion'){
+    if(un.established) return { ok:false, msg:'工会已登记' };
+    if(hr.staff.length < 3) return { ok:false, msg:'至少需要 3 名在册职工' };
+    const cost = 600000;
+    if((Number(d.cash) || 0) < cost) return { ok:false, msg:'现金不足，登记费 60 万' };
+    d.cash = Math.round(d.cash - cost);
+    un.established = true;
+    un.name = String(body && body.name || ((d.airline && d.airline.name) || '公司') + '工会').slice(0,18);
+    un.foundedDay = day;
+    const founder = hr.staff.filter(p => p && p.role === 'union')[0] || hr.staff[0];
+    if(founder){
+      founder.unionRep = true;
+      founder.unionRole = 'founder';
+      un.founderId = founder.id;
+      un.reps.push({ personId:founder.id, name:founder.name, from:'founder', joinedDay:day, loyalty:100 });
+    }
+    un.stats.established = (Number(un.stats.established) || 0) + 1;
+    return { ok:true, note:'已登记工会「' + un.name + '」，扣登记费 60 万；此后罢工须申请审批' };
+  }
+  if(action === 'spawnStrike'){
+    const codes = Object.keys(d.bases || {});
+    const base = String(body && body.base || codes[0] || 'PEK');
+    const id = 'S' + (un.seq++);
+    const st = {
+      id, base, day, startDay:day, endDay:day + 5,
+      origin:String(body && body.origin || 'employee'),
+      status:un.established ? 'filing' : 'active', legal:false,
+      support:0.65, leader:{ id:'L' + (un.seq++), name:'调试代表', origin:'employee',
+        personId:'', role:'employee', salary:28000, skill:55, exp:5,
+        benefits:[], suspicion:0, attempts:0, coopted:false },
+      demand:{ pay:0.08, benefits:[], recognition:true },
+      permit:'', appId:'', settle:'', coopt:{ attempts:0, coopted:false },
+      lastCharged:0, effectApplied:0
+    };
+    un.strikes.unshift(st);
+    if(un.established){
+      const app = { id:'A' + (un.seq++), strikeId:id, ref:'', base, from:st.origin,
+        day, deadline:day + 14, noticeDay:day + (Number(un.config.noticeDays) || 7),
+        voteYes:Math.max(1, Math.round(hr.staff.length * 0.65)), voteNo:Math.max(0, Math.floor(hr.staff.length * 0.35)),
+        voters:hr.staff.length, status:'pending', decidedDay:0, reason:'' };
+      un.apps.unshift(app);
+      st.appId = app.id;
+      un.stats.filed = (Number(un.stats.filed) || 0) + 1;
+    }
+    return { ok:true, note:'已生成 ' + base + ' 基地调试罢工 ' + id +
+      (un.established ? '，并已向工会提交申请' : '（未建会，直接生效）') };
+  }
+  if(action === 'approveAll' || action === 'rejectAll'){
+    let n = 0;
+    un.apps.forEach(a => {
+      if(!a || a.status !== 'pending') return;
+      a.status = action === 'approveAll' ? 'approved' : 'rejected';
+      a.decidedDay = day;
+      const st = un.strikes.filter(s => s && s.id === a.strikeId)[0];
+      if(st){
+        if(action === 'rejectAll'){ st.status = 'banned'; st.legal = false; }
+        else {
+          const total = Math.max(1, Number(a.voteYes) + Number(a.voteNo));
+          if(Number(a.voteYes) / total >= (Number(un.config.quorum) || 0.5)){
+            st.legal = true; st.permit = a.id; st.status = 'scheduled';
+            st.startDay = Math.max(day, Number(a.noticeDay) || day);
+          }else { a.status = 'invalid'; st.status = 'banned'; st.legal = false; }
+        }
+      }
+      n++;
+    });
+    un.stats.approved = (Number(un.stats.approved) || 0) + (action === 'approveAll' ? n : 0);
+    un.stats.rejected = (Number(un.stats.rejected) || 0) + (action === 'rejectAll' ? n : 0);
+    return { ok:true, note:action === 'approveAll' ? ('批准 ' + n + ' 份申请（表决不达门槛的按无效处理）') : ('驳回 ' + n + ' 份申请') };
+  }
+  if(action === 'clearStrikes'){
+    const n = un.strikes.length + un.apps.length;
+    un.strikes = []; un.apps = [];
+    return { ok:true, note:'清空罢工与申请记录 ' + n + ' 条' };
+  }
+  if(action === 'setUnionRules'){
+    if(!un.established) return { ok:false, msg:'工会尚未登记' };
+    const b = body || {};
+    if(b.noticeDays != null) un.config.noticeDays = Math.max(3, Math.min(21, Math.round(Number(b.noticeDays) || 7)));
+    if(b.quorum != null) un.config.quorum = Math.max(0.3, Math.min(0.7, Number(b.quorum) || 0.5));
+    if(b.essentialRatio != null) un.config.essentialRatio = Math.max(0.2, Math.min(0.6, Number(b.essentialRatio) || 0.34));
+    return { ok:true, note:'规则更新：通知 ' + un.config.noticeDays + ' 天 · 表决 ' +
+      Math.round(un.config.quorum * 100) + '% · 必要岗位 ' + Math.round(un.config.essentialRatio * 100) + '%' };
+  }
+  /* v5.1.16：人事部自动招聘的执行标记重置、清空月报 */
+  if(action === 'autoReset'){
+    hr.autoLastMonth = -1;
+    return { ok:true, note:'已重置本月自动招聘标记，下次月度结算可再招一次' };
+  }
+  if(action === 'clearReports'){
+    const n = (d.reports && Array.isArray(d.reports.months)) ? d.reports.months.length : 0;
+    d.reports = { months:[], prev:null };
+    return { ok:true, note:'已清空 ' + n + ' 期部门月报' };
+  }
+  /* v5.1.17：保险业调试 —— 直接把研究拉满、牌照与保险子公司补齐（带 8 名占位员工） */
+  if(action === 'insureMax'){
+    if(!d.research || typeof d.research !== 'object') d.research = { pts:0, done:{}, labs:{} };
+    if(!d.research.done || typeof d.research.done !== 'object') d.research.done = {};
+    d.research.done.insure = { lv:5, since:Date.now() };
+    const roles = ['actuary','actuary','underwrite','underwrite','underwrite','claims','claims','sales'];
+    const names = ['陈精算','周定价','吴核保','郑风控','王承保','冯查勘','褚定损','卫渠道'];
+    const staff = roles.map((role, i) => ({
+      id:'IS' + (i + 1), name:names[i], role, post: i < 3 ? 1 : 0,
+      age: 32, edu:'master', school:'中央财经大学', major:'保险学',
+      exp: 8, skill: 78, salary: role === 'actuary' ? 32000 : (role === 'underwrite' ? 28000 : (role === 'claims' ? 24000 : 21000)),
+      hired: day
+    }));
+    d.insure = {
+      licensed: true, licDay: day, licCost: 12000000,
+      partner: 'taihe', group: true,
+      policies: { hull:{ mode:'self' }, crew:{ mode:'self' }, pax:{ mode:'self' } },
+      company: { name:((d.airline && d.airline.name) || '集团') + '保险', foundedDay: day,
+        cost: 50000000, staff, seq: staff.length,
+        market: { month:'', cands:[], seq:0 }, log: [], stats:{ hired:staff.length, fired:0 } },
+      stats:{ premium:0, claimsPaid:0, claimsCount:0, extProfit:0, groupSaved:0, hired:staff.length, fired:0, selfClaims:0, months:0 },
+      log: [{ day, text:'调试：保险业研究拉满，牌照与保险子公司已就绪', kind:'info' }]
+    };
+    return { ok:true, note:'保险业已拉满：研究 Lv.5、持牌、保险子公司 8 人、合作保司泰和、三类保单自保、补充险自保开启' };
+  }
+  if(action === 'insureClear'){
+    const had = d.insure ? 1 : 0;
+    d.insure = null;
+    return { ok:true, note: had ? '已清空保险业数据（研究等级保留）' : '本来就没有保险业数据' };
   }
   return { ok:false, msg:'未知操作：' + action };
 }

@@ -2,7 +2,7 @@
 
 > 以 B 站 Toy 游戏 [Airlines Projects](https://www.bilibili.com/toy/Airlines-Projects/index.html)（原作者版本 v5.1.2）为基础，在原版纯前端游戏上做**深度二次开发**的项目：既完整保留原版玩法，又新增了一整套原创玩法系统、可视化开发者面板、本地同步服务与 Mod 支持，可打包为 Windows 便携版 exe。
 
-[![Node.js](https://img.shields.io/badge/Node.js-%E8%BF%90%E8%A1%8C%E6%97%B6-brightgreen)](https://nodejs.org/) [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Browser-blue)](https://github.com/) [![Game base](https://img.shields.io/badge/game%20base-v5.1.2-blue)](https://www.bilibili.com/toy/Airlines-Projects/index.html) [![Local ver](https://img.shields.io/badge/local%20build-1.0.20-orange)](package.json)
+[![Node.js](https://img.shields.io/badge/Node.js-%E8%BF%90%E8%A1%8C%E6%97%B6-brightgreen)](https://nodejs.org/) [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Browser-blue)](https://github.com/) [![Game base](https://img.shields.io/badge/game%20base-v5.1.2-blue)](https://www.bilibili.com/toy/Airlines-Projects/index.html) [![Local ver](https://img.shields.io/badge/local%20build-1.0.26-orange)](package.json)
 
 > [!IMPORTANT]
 > **本仓库不包含 `game/` 目录。** 游戏本体（含原版资源与本项目原创玩法模块）因涉及原作版权暂未开源，因此**克隆本仓库后无法直接运行游戏**。本仓库开源的是配套的后端、开发者面板、Electron 桌面壳、存档工具与 Mod 系统。若要运行完整游戏，请自行从原出处获取 game 本体并置于 `game/` 目录。详见下方「关于 game/ 未包含」说明。
@@ -38,9 +38,12 @@
 
 ### 本项目原创玩法
 
-- **行政与人事**：社会招聘 / 应届招录 / 劳务派遣三种渠道，逐人调岗、升降薪、开除补偿，五险一金 / 六险二金逐项勾选，机型资格覆盖、士气与跳槽、训话机制。
+- **行政与人事**：社会招聘 / 应届招录 / 劳务派遣三种渠道，逐人调岗、升降薪、开除补偿，五险一金 / 六险二金逐项勾选，机型资格覆盖、敬业度与跳槽、训话机制。人事部解锁后按机型缺口每月自动补招机组。
+- **工会与劳资**：登记企业工会（唯一合法罢工组织），罢工须申请、经通知期与职工表决后由玩家批准，未获批一律不生效；可开出条件招安罢工代表（真正转入玩家阵营入册领薪），或全员加薪集体谈判化解。
+- **员工关怀**：办公 / 餐饮 / 健康 / 休假四项分级投入合成关怀分，作为第三根待遇杠杆，影响敬业度、跳槽、事故率与罢工支持度。
 - **经济学与税**：五级经济学研究树，开线盈亏预估误差随研究等级收窄；企业所得税核定 / 查账征收、研发加计扣除、加速折旧、区域优惠、跨境租赁 SPV，以及稽查与整改期。
-- **法务部与职能部门**：经济 / 财务 / 法务三部门在岗才解锁对应能力，五种舆情手段、财税岗与劳动合同上账、收购时的机组带人过户。
+- **保险业**：研究解锁牌照后设立保险子公司并雇人核保，补充险自保（满级省 52%）或向四家外部保司投保机身 / 员工 / 乘客险，事故赔付自动回账，子公司兼营对外承保。
+- **法务部与职能部门**：经济 / 财务 / 法务三部门在岗才解锁对应能力，编制随机队 / 航线 / 子公司 / 上市规模扩张；五种舆情手段、财税岗与劳动合同上账、收购时的机组带人过户。部门每月各出一份工作报告，存档留 24 期。
 - **证券市场**（游戏内虚构）：IPO 上市、七个交易所规则、逐日行情与日 K 线（红涨绿跌，MA5/10/20）、季度财报与分红、回购减持、ST 与退市。不接任何真实行情或资金。
 - **同业并购**：现金收购竞争对手或电脑航司，机队与航线整建制过户为独立子公司，竞争分流归零。
 - **存档安全**：写入前自动备份；回退拦截、坏档自愈、fsync 落盘、IndexedDB 第三真相源、便携目录存档跟随 exe 与旧目录找回。
