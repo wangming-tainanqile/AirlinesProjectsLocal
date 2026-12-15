@@ -2,7 +2,7 @@
 
 > 以 B 站 Toy 游戏 [Airlines Projects](https://www.bilibili.com/toy/Airlines-Projects/index.html)（原作者版本 v5.1.2）为基础，在原版纯前端游戏上做**深度二次开发**的项目：既完整保留原版玩法，又新增了一整套原创玩法系统、可视化开发者面板、本地同步服务与 Mod 支持，可打包为 Windows 便携版 exe。
 
-[![Node.js](https://img.shields.io/badge/Node.js-%E8%BF%90%E8%A1%8C%E6%97%B6-brightgreen)](https://nodejs.org/) [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Browser-blue)](https://github.com/) [![Game base](https://img.shields.io/badge/game%20base-v5.1.2-blue)](https://www.bilibili.com/toy/Airlines-Projects/index.html) [![Local ver](https://img.shields.io/badge/local%20build-1.0.26-orange)](package.json)
+[![Node.js](https://img.shields.io/badge/Node.js-%E8%BF%90%E8%A1%8C%E6%97%B6-brightgreen)](https://nodejs.org/) [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Browser-blue)](https://github.com/) [![Game base](https://img.shields.io/badge/game%20base-v5.1.2-blue)](https://www.bilibili.com/toy/Airlines-Projects/index.html) [![Local ver](https://img.shields.io/badge/local%20build-1.0.27-orange)](package.json)
 
 > [!IMPORTANT]
 > **本仓库不包含 `game/` 目录。** 游戏本体（含原版资源与本项目原创玩法模块）因涉及原作版权暂未开源，因此**克隆本仓库后无法直接运行游戏**。本仓库开源的是配套的后端、开发者面板、Electron 桌面壳、存档工具与 Mod 系统。若要运行完整游戏，请自行从原出处获取 game 本体并置于 `game/` 目录。详见下方「关于 game/ 未包含」说明。
@@ -46,14 +46,14 @@
 - **法务部与职能部门**：经济 / 财务 / 法务三部门在岗才解锁对应能力，编制随机队 / 航线 / 子公司 / 上市规模扩张；五种舆情手段、财税岗与劳动合同上账、收购时的机组带人过户。部门每月各出一份工作报告，存档留 24 期。
 - **证券市场**（游戏内虚构）：IPO 上市、七个交易所规则、逐日行情与日 K 线（红涨绿跌，MA5/10/20）、季度财报与分红、回购减持、ST 与退市。不接任何真实行情或资金。
 - **同业并购**：现金收购竞争对手或电脑航司，机队与航线整建制过户为独立子公司，竞争分流归零。
-- **存档安全**：写入前自动备份；回退拦截、坏档自愈、fsync 落盘、IndexedDB 第三真相源、便携目录存档跟随 exe 与旧目录找回。
+- **存档安全**：写入前自动备份；回退拦截、坏档自愈、fsync 落盘、IndexedDB 第三真相源、存档只读 exe 同目录 .Airlines/saves，程序不跨目录搬档。
 
 ### 工程能力
 
 - **可视化开发者面板**：新增 / 编辑 / 删除机型，管理三个机位的机队，查看实时同步日志，迁移与修复存档，本地账号与演练。
 - **双向实时同步**：游戏端与面板同源通信，机型改动经 SSE 热更新到正在运行的游戏，无需重启。
 - **Mod 系统**：往目录丢一个文件夹即可加机型、改造型、调经济规则，可选带沙箱脚本，前端零改动。
-- **Windows 便携版**：单文件免安装 exe，存档跟着 exe 走。
+- **Windows 便携版**：单文件免安装 exe，exe 在哪个文件夹就读写那个文件夹下的 `.Airlines\saves`。
 
 ---
 
@@ -158,6 +158,27 @@ AirlinesProjectsLocal/
 
 ---
 
+## 存档放在哪
+
+Windows exe 版：**exe 所在的文件夹就是存档文件夹**。程序只读写同目录的 `.Airlines\`：
+
+```text
+AirlinesProjectsLocal-1.0.27-x64.exe
+.Airlines/
+├─ saves/slot-1.json  slot-2.json  slot-3.json   ← 三个机位的存档（权威）
+├─ backups/          每次写入前的轮转备份
+├─ rollback-kept/    回退拦截保留的原件
+├─ profile/          Chromium 的 localStorage / IndexedDB
+└─ mods/             机型 mod（每个一个子目录）
+```
+
+里面**有什么档就显示什么档**。程序不会从 APPDATA、旧 exe 目录或其它文件夹自动迁入、找回、合并存档——存档位置完全由 exe 所在文件夹决定，不会自己乱跑。
+
+换文件夹 / 换版本想带走存档：把 `.Airlines` 整个文件夹拷到新 exe 旁边即可（或只拷 `saves/slot-N.json`）。原目录文件不受影响，复制完再启动新 exe。
+
+浏览器模式（不用 exe）把存档放在项目的 `data/saves/`；可用环境变量 `AP_DATA_DIR` 手动指定任意目录，`AP_FORCE_APPDATA=1` 强制回到 APPDATA。exe 放在 Program Files 等只读目录时会自动回退到 APPDATA（否则无法写入）。
+
+---
 ## Mod 系统
 
 五层能力，逐级需要信任：
@@ -181,7 +202,7 @@ L4 让第三方 mod 不用写代码就能往研究树加科技、往侧栏加说
 - **面板显示「连接中断」**：确认从 `127.0.0.1` 打开，或在 exe 内通过菜单打开面板。
 - **新增机型在购机页看不到**：检查 `tier` 是否超过当前声望、`cat` 是否需要先研究、是否勾了「仅拍卖行出售」。
 - **游戏端未应用面板改动**：确认两端选中同一机位；SSE 只对非游戏来源的事件生效。
-- **关闭再打开存档不见了**：存档在后端 `data/saves/`，桥接层启动时会按时间线回填本机 localStorage；exe 用户可用菜单「数据 → 找回旧目录存档…」。
+- **关闭再打开存档不见了**：exe 只看自己所在文件夹的 `.Airlines\saves`，里面有什么机位就显示什么；程序不会从 APPDATA 或其它目录搬档。换位置时把 `slot-N.json` 手动拷到新 exe 旁的 `saves` 文件夹即可，详见下方「存档放在哪」。
 - **服务只监听 `127.0.0.1` 且无鉴权**：请勿改成本机以外地址暴露。
 
 本仓库仅开源配套工程代码；含原作资源的游戏前端 `game/` 与原内部技术文档均未随仓库发布。

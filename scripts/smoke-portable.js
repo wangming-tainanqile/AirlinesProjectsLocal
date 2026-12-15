@@ -66,7 +66,7 @@ function cleanup() {
   fs.mkdirSync(path.join(legacyData, 'backups'), { recursive: true });
   fs.copyFileSync(exeSrc, exe);
 
-  // 真实 APPDATA 只读快照：烟测会对它做只读迁移，前后 md5 必须一致。
+  // 真实 APPDATA 只读快照：v1.0.27 起程序不再从 APPDATA 搬档，前后 md5 必须一致。
   // （Windows 上 Electron 的 userData 走系统 API，环境变量改不了，所以不另造假源。）
   const crypto = require('crypto');
   const realSaveDir = path.join(process.env.APPDATA || '', productName, 'data', 'saves');
@@ -76,13 +76,8 @@ function cleanup() {
   const md5 = (f) => crypto.createHash('md5').update(fs.readFileSync(f)).digest('hex');
   const before = realSlots.map(f => md5(path.join(realSaveDir, f)));
 
-  // 造一份假 APPDATA（仅占位，说明测试隔离意图）
-  fs.writeFileSync(path.join(legacyData, 'saves', 'slot-1.json'), JSON.stringify({ slot: 1, data: { airline: { name: '旧档' } } }));
-  fs.writeFileSync(path.join(legacyData, 'saves', 'slot-2.json'), JSON.stringify({ slot: 2, data: { airline: { name: '旧档2' } } }));
-  fs.writeFileSync(path.join(legacyData, 'saves', 'slot-3.json'), JSON.stringify({ slot: 3, data: {} }));
-  for (let i = 0; i < 4; i++) {
-    fs.writeFileSync(path.join(legacyData, 'backups', 'bak-' + i + '.json'), '{"n":' + (i < 2 ? 1 : i) + '}');
-  }
+  // 造一份假 APPDATA 旧档：程序绝不能把它搬进 exe 同目录。
+  fs.writeFileSync(path.join(legacyData, 'saves', 'slot-1.json'), JSON.stringify({ slot: 1, data: { airline: { name: 'APPDATA旧档' } } }));
 
   const env = Object.assign({}, process.env, {
     APPDATA: fakeAppData,
@@ -130,22 +125,16 @@ function cleanup() {
   check('exe 同目录生成 .Airlines', fs.existsSync(portable), portable);
   check('mods 目录已建好', fs.existsSync(path.join(portable, 'mods')), portable);
 
-  /* Windows 的 app.getPath('userData') 走系统 API，APPDATA 环境变量改不了它。
-     没有真实 APPDATA 存档时，下面三项迁移检查没有任何输入，按「跳过」处理，
-     不能算失败 —— 否则本机明明没存档，烟测却永远红。 */
-  if (!realSlots.length) {
-    console.log('  SKIP  便携存档迁移三项（本机 APPDATA 无真实存档，Windows 下无法用环境变量伪造 userData）');
-  } else {
-    check('便携存档目录有 3 个机位',
-      fs.existsSync(portable) && fs.readdirSync(path.join(portable, 'saves')).filter(f => /^slot-\d+\.json$/.test(f)).length >= 3,
-      portable);
-    const bakDir = path.join(portable, 'backups');
-    const bakN = fs.existsSync(bakDir) ? fs.readdirSync(bakDir).length : -1;
-    check('备份迁移按上限截断（最多 30 份）', bakN > 0 && bakN <= 30, '备份数=' + bakN);
-    // 真实 APPDATA 只读：前后比 md5，一个字节都不能变
-    const after = realSlots.map(f => md5(path.join(realSaveDir, f)));
-    check('真实 APPDATA 存档未被触碰', before.join() === after.join(), realSlots.join(','));
-  }
+  /* v1.0.27：exe 只读同目录 .Airlines——
+     1) saves 目录存在但为空（不把假 APPDATA 的 slot-1 捡进来）；
+     2) 真实 APPDATA 存档一个字节都不动。 */
+  const ownSaves = path.join(portable, 'saves');
+  const ownSlots = fs.existsSync(ownSaves)
+    ? fs.readdirSync(ownSaves).filter(f => /^slot-\d+\.json$/.test(f)) : [];
+  check('exe 同目录建档、不捡 APPDATA 旧档',
+    fs.existsSync(ownSaves) && !ownSlots.includes('slot-1.json'), ownSlots.join(','));
+  const after = realSlots.map(f => md5(path.join(realSaveDir, f)));
+  check('真实 APPDATA 存档未被触碰', before.join() === after.join(), realSlots.join(','));
 
   console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');
   cleanup();

@@ -11,29 +11,32 @@ const path = require('path');
 const fs = require('fs');
 const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
 const { createServer } = require('../backend');
-const { mergeDirectory } = require('../backend/migrate-util');
 
 const root = path.resolve(__dirname, '..');
 const devMode = !app.isPackaged;
 
-/* ---------------- 数据目录（v1.0.8：便携优先） ----------------
-   目标：存档跟着 exe 走 —— exe 同目录下生成 .Airlines/
+/* ---------------- 数据目录（v1.0.27：只读 exe 同目录，不搬档） ----------------
+   唯一规则：exe 在哪个文件夹，就读写那个文件夹下的 .Airlines/
          .Airlines/saves/slot-N.json    后端快照（权威）
          .Airlines/backups/             每次写入前的轮转备份
          .Airlines/rollback-kept/       回退拦截保留的原件
          .Airlines/profile/             Chromium 的 localStorage / IndexedDB
-   4) .Airlines/mods/<id>/manifest.json  机型 mod（只读数据 + 造型，不执行 JS）；
-      扫描合并由 backend/mods.js 负责，菜单「数据 → 打开 mods 目录」可直接放文件进去。
-   三个必须踩准的点：
+         .Airlines/mods/<id>/manifest.json  机型 mod（只读数据 + 造型，不执行 JS）
+   里面有什么存档就显示什么存档 —— 不合并、不迁移、不跨目录捡档。
+   想换存档：把 slot-N.json 手动拷到新 exe 旁的 .Airlines/saves/ 即可。
+
+   两个必须踩准的点：
    1) target=portable 会把程序解压到 %TEMP% 再跑，path.dirname(process.execPath)
       指向的是临时目录（不是 exe 所在目录），必须用启动器注入的
       PORTABLE_EXECUTABLE_DIR —— 否则会往 Temp 里写，用户根本找不到；
    2) app.setPath('userData', ...) 必须在 app.whenReady() 之前调用，
-      否则 Chromium 已经按旧路径把 leveldb 打开了；
-   3) exe 放在 Program Files 或只读介质时目录不可写，必须自动退回 %APPDATA%，
-      不能硬写（否则启动即崩，而且玩家以为存档丢了）。
-   AP_DATA_DIR 仍然最高优先级；AP_FORCE_APPDATA=1 可强制回到旧的 APPDATA 方案。 */
-const legacyUserData = app.getPath('userData');   // v1.0.7 及以前的数据位置，迁移时要用
+      否则 Chromium 已经按旧路径把 leveldb 打开了。
+
+   exe 放在 Program Files 或只读介质时目录不可写，只能自动退回 %APPDATA%
+   （否则启动即崩）；AP_DATA_DIR 最高优先级可手动指定任意目录。
+   v1.0.27 起移除了 APPDATA 迁入与孤儿档跨目录找回 —— 那两套逻辑会让玩家
+   误以为「存档跟着 exe 乱跑」，现在存档位置完全由 exe 所在文件夹决定。 */
+const legacyUserData = app.getPath('userData');   // 仅 APPDATA 回退分支使用
 const exeDir = process.env.PORTABLE_EXECUTABLE_DIR ||
   (devMode ? root : path.dirname(process.execPath));
 
@@ -77,79 +80,11 @@ if (process.env.AP_DATA_DIR) {
   dataSource = 'appdata';
 }
 
-/* 首次启用便携目录时，把旧 APPDATA 里的存档与浏览器存储搬过来。
-   只复制、不删除、目标已有文件一律保留（哪怕源更新）—— 迁出问题最多是多一份副本，不会覆盖玩家进度。
-   v1.0.12：备份按 sha256 去重，且只迁最近 MAX_MIGRATED_BACKUPS 份，避免重建 .Airlines 时灌入几十份重复备份。 */
-const MAX_MIGRATED_BACKUPS = 30;
-let migrationNote = null;
-function migrateToPortable() {
-  if (!portableOk) return;
-  const report = { saves: 0, backups: 0, profile: false, catalog: false, skipped: 0, conflicts: 0, limited: 0 };
-  const legacyData = path.join(legacyUserData, 'data');
-  try {
-    // 存档：只补缺失的机位；目标已有的 slot-N 绝不覆盖（便携端进度优先）
-    const s = mergeDirectory(path.join(legacyData, 'saves'), path.join(dataDir, 'saves'), {
-      filter: /^slot-\d+\.json$/
-    });
-    report.saves = s.copied; report.skipped += s.skipped; report.conflicts += s.conflicts;
-
-    // 回退拦截原件：保留全部（体量小、价值高）
-    const k = mergeDirectory(path.join(legacyData, 'rollback-kept'), path.join(dataDir, 'rollback-kept'));
-    report.skipped += k.skipped; report.conflicts += k.conflicts;
-
-    // 轮转备份：按哈希去重 + 只取最近 N 份
-    const b = mergeDirectory(path.join(legacyData, 'backups'), path.join(dataDir, 'backups'), {
-      limit: MAX_MIGRATED_BACKUPS
-    });
-    report.backups = b.copied; report.skipped += b.skipped;
-    report.conflicts += b.conflicts; report.limited += b.limited;
-
-    // 目录级小文件：只在目标不存在时复制
-    for (const f of ['catalog.json', 'dev-flags.json', 'accounts.json', 'imported-raw.json']) {
-      const from = path.join(legacyData, f), to = path.join(dataDir, f);
-      if (fs.existsSync(from) && !fs.existsSync(to)) {
-        try { fs.copyFileSync(from, to); if (f === 'catalog.json') report.catalog = true; } catch (e) {}
-      }
-    }
-    /* 浏览器存储：leveldb 拷贝可能不完整，但游戏端有 restoreLocalSaves() 兜底，
-       所以这里失败不影响读档，只是少了「原始 localStorage 键」这层保险。 */
-    const profDest = path.join(portableRoot, 'profile');
-    for (const sub of ['Local Storage', 'IndexedDB']) {
-      const from = path.join(legacyUserData, sub), to = path.join(profDest, sub);
-      if (!fs.existsSync(from) || fs.existsSync(to)) continue;
-      try { fs.cpSync(from, to, { recursive: true }); report.profile = true; } catch (e) {}
-    }
-  } catch (e) { console.log('[migrate] 迁移失败（不影响启动）：' + e.message); }
-  if (report.saves || report.backups || report.profile || report.skipped) {
-    console.log('[migrate] 已从 APPDATA 迁入口袋存档：机位 ' + report.saves + '、备份 ' +
-      report.backups + '、浏览器存储 ' + (report.profile ? '已复制' : '跳过') +
-      '；去重跳过 ' + report.skipped + '、保留目标 ' + report.conflicts +
-      '、旧备份留源 ' + report.limited);
-    migrationNote = report;
-  }
-}
-
-/* ---------------- 孤儿存档找回（v1.0.17） ----------------
-   便携模式的存档跟着 exe 走：exe 换一个目录，新的 .Airlines 就是空白的 ——
-   玩家看到的就是「存档没了」。把新包解到 dist_pkg、实际还在 dist 里玩，一升级就正好踩这个坑。
-   具体扫描/合并逻辑在 desktop/adopt.js（可脱离 Electron 自检），这里只做接线。 */
-const adoptLib = require('./adopt');
-let orphanNote = null;
-
-function adoptOpts() {
-  return { dataDir, portableRoot, exeDir, root, legacyUserData, maxBackups: MAX_MIGRATED_BACKUPS };
-}
-function candidateSaveDirs() { return adoptLib.candidateSaveDirs(adoptOpts()); }
-function scanSaveSet(dir) { return adoptLib.scanSaveSet(dir); }
-
-function adoptOrphanSaves() {
-  if (!portableOk) return;
-  const r = adoptLib.adopt(adoptOpts());
-  if (!r) return;
-  orphanNote = r;
-  console.log('[adopt] 已找回存档：' + r.from + ' → ' + dataDir +
-    '（机位 ' + r.saves + '、备份 ' + r.backups + '、航司 ' + r.airline + '）');
-}
+/* v1.0.27：这里原本有两套自动搬档逻辑 —— 首次启动时从 APPDATA 迁入，
+   以及 exe 换目录后从同级的 dist / dist_pkg / APPDATA 把旧档捡回来。
+   两者都已移除：存档位置现在完全由 exe 所在文件夹决定，本目录 .Airlines/saves
+   有什么就读什么。搬档改为玩家手动复制 slot-N.json，程序绝不代劳、
+   也绝不改别的目录 —— 见 README「存档放在哪」。 */
 
 /* mods 目录先建好：把 <id>/manifest.json 丢进去，重扫即在游戏里生效。
    扫描/校验/合并都在 backend/mods.js，这里只负责保证目录存在。 */
@@ -314,28 +249,6 @@ function buildMenu() {
     {
       label: '数据', submenu: [
         { label: '打开数据目录', click() { shell.openPath(dataDir); } },
-        { label: '找回旧目录存档…', click() {
-          /* 手动再扫一遍：比如把旧 exe 目录又拷回来了，不想重开游戏 */
-          if (!portableOk) {
-            return popup({ type: 'info', title: '找回存档', message: '当前不是便携模式',
-              detail: '存档在 ' + dataDir + '，不需要找回。' });
-          }
-          const before = scanSaveSet(dataDir);
-          if (before) {
-            return popup({ type: 'info', title: '找回存档', message: '本目录已有存档',
-              detail: '航司：' + before.airline + '（' + before.count + ' 个机位）\n' +
-                '为避免覆盖进度，不会从别处再导入。想合并请手动复制 slot-N.json。' });
-          }
-          orphanNote = null;
-          adoptOrphanSaves();
-          if (!orphanNote) {
-            return popup({ type: 'warning', title: '找回存档', message: '没有找到可用的旧存档',
-              detail: '已扫描：' + candidateSaveDirs().join('\n') });
-          }
-          popup({ type: 'info', title: '找回存档', message: '已找回',
-            detail: '来源：' + orphanNote.from + '\n航司：' + orphanNote.airline +
-              '（机位 ' + orphanNote.count + ' 个）\n\n请点「重新载入游戏」或重开程序。' });
-        } },
         { label: '打开 mods 目录', click() { shell.openPath(modsDir); } },
         { label: '重新扫描 mods', click() {
           /* 放完文件不用重开游戏：重扫后后端会广播 catalog 事件，游戏端热更新 */
@@ -360,24 +273,13 @@ function buildMenu() {
         { label: '数据目录说明…', click() {
           let d = '当前数据目录：\n' + dataDir + '\n\n来源：' + DATA_SOURCE_TEXT[dataSource];
           if (portableOk) {
-            d += '\n\n便携模式：存档、备份、浏览器存储都在 exe 同目录的 .Airlines 里。' +
-              '整个文件夹连同 exe 一起复制到别的电脑/U 盘即可带走存档。';
-            if (migrationNote) {
-              d += '\n本次启动已从 APPDATA 迁入：机位 ' + migrationNote.saves + ' 个、备份 ' +
-                migrationNote.backups + ' 份' + (migrationNote.profile ? '、浏览器存储已复制' : '') +
-                '（原件未删除）。';
-              if (migrationNote.skipped || migrationNote.conflicts || migrationNote.limited) {
-                d += '\n去重跳过 ' + migrationNote.skipped + ' 份、同名冲突保留便携端 ' +
-                  migrationNote.conflicts + ' 份、较早备份留在源目录 ' + migrationNote.limited + ' 份。';
-              }
-            }
-            if (orphanNote) {
-              d += '\n本次启动从旧目录找回：' + orphanNote.from + ' → 本目录，机位 ' + orphanNote.saves +
-                ' 个、备份 ' + orphanNote.backups + ' 份，航司 ' + orphanNote.airline + '（源文件未删除）。';
-            }
+            d += '\n\n存档只读 exe 同目录的 .Airlines\\saves，里面有什么机位就显示什么。' +
+              '程序不会从 APPDATA 或其它文件夹搬档、捡档。' +
+              '\n想换存档：把别的目录的 slot-N.json 手动拷进这个 saves 文件夹。' +
+              '\n整个文件夹连同 exe 一起复制到别的电脑/U 盘即可带走存档。';
           } else if (wantPortable && dataSource === 'appdata') {
             d += '\n\nexe 所在目录不可写（Program Files 或只读介质），已自动回退到 APPDATA。' +
-              '把 exe 放到普通文件夹（如 D:\\Games\\Airlines）再启动就会启用便携模式。';
+              '把 exe 放到普通文件夹（如 D:\\Games\\Airlines）再启动就会读同目录的 .Airlines。';
           }
           d += '\n\n想强制使用 APPDATA：设环境变量 AP_FORCE_APPDATA=1\n' +
                '想指定任意目录：设环境变量 AP_DATA_DIR=<目录>';
@@ -395,8 +297,7 @@ function buildMenu() {
 
 async function start() {
   try {
-    migrateToPortable();   // 便携模式首次启动：先补齐旧存档，再开服务
-    adoptOrphanSaves();    // 换了 exe 目录导致本目录空档：从旁边目录只读复制回来
+    /* v1.0.27：不再迁移、不再找回 —— 本目录 .Airlines/saves 是什么就是什么 */
     server = createServer({ root, dataDir, gameDir: path.join(root, 'game'), devtoolsDir: path.join(root, 'devtools') });
     /* 端口必须尽量固定！
        游戏端的 localStorage 是按 origin（协议+主机+端口）隔离的，
@@ -439,18 +340,6 @@ async function start() {
     } catch (e) { console.warn('[mods] 扫描失败：' + e.message); }
     buildMenu();
     createGameWindow();
-    /* 找回存档要说清楚，不能静默：不然玩家仍以为档丢了，或者以为程序乱搬文件 */
-    if (orphanNote) {
-      popup({
-        type: 'info', title: '已找回存档',
-        message: '这个目录里没有存档，已从旁边目录自动找回',
-        detail: '来源：' + orphanNote.from + '\n目标：' + dataDir +
-          '\n航司：' + orphanNote.airline + '（机位 ' + orphanNote.count + ' 个，最近一次 ' +
-          new Date(orphanNote.at).toLocaleString('zh-CN') + '）' +
-          '\n\n源目录文件一份都没删，只是复制过来。' +
-          '\n以后固定用同一个文件夹里的 exe，就不会再出现「存档没了」。'
-      });
-    }
   } catch (e) {
     dialog.showErrorBox('启动失败', String(e && e.stack || e));
     app.quit();

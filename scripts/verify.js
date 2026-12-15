@@ -1597,47 +1597,32 @@ async function req(p, opt) {
     /function welfareReport/.test(backendSrcLocal) && /welfareMax/.test(backendSrcLocal)
     && /data-pr="welfareMax"/.test(fs.readFileSync(path.join(root, 'devtools/index.html'), 'utf8')), '');
 
-  /* ---------------- 存档找回（desktop/adopt.js） ----------------
-     换 exe 目录导致本目录空档 → 从同级旧目录只读复制回来，源文件不动。 */
-  const Adopt = require('../desktop/adopt');
-  const adoptBase = fs.mkdtempSync(path.join(tmp, 'adopt-'));
-  const oldDat = path.join(adoptBase, 'dist', '.Airlines');
-  const newDat = path.join(adoptBase, 'dist_pkg', '.Airlines');
-  fs.mkdirSync(path.join(oldDat, 'saves'), { recursive: true });
-  fs.mkdirSync(path.join(oldDat, 'backups'), { recursive: true });
-  fs.mkdirSync(path.join(oldDat, 'profile', 'Local Storage'), { recursive: true });
-  fs.mkdirSync(path.join(newDat, 'saves'), { recursive: true });
-  const realSave = { slot: 2, updatedAt: 1797217441192, source: 'game',
-    data: { v: 5, airline: { name: '找回自测航空' }, fleet: [{ uid: 'A1' }], cash: 1000 } };
-  fs.writeFileSync(path.join(oldDat, 'saves', 'slot-2.json'), JSON.stringify(realSave));
-  fs.writeFileSync(path.join(oldDat, 'saves', 'slot-3.json'), JSON.stringify({ slot: 3, data: {} }));
-  fs.writeFileSync(path.join(oldDat, 'backups', 'slot-2.111.json'), JSON.stringify(realSave));
-  fs.writeFileSync(path.join(oldDat, 'profile', 'Local Storage', 'ap.ldb'), 'x');
-  const adoptOpt = { dataDir: newDat, portableRoot: newDat, exeDir: path.join(adoptBase, 'dist_pkg'),
-    root: path.join(adoptBase, 'proj'), legacyUserData: path.join(adoptBase, 'appdata'), maxBackups: 30 };
-
-  check('空机位不算真档', !Adopt.scanSaveSet(newDat)
-    && Adopt.readSlotMeta(path.join(oldDat, 'saves', 'slot-3.json')) === null
-    && !!Adopt.readSlotMeta(path.join(oldDat, 'saves', 'slot-2.json')), '');
-  const adopted = Adopt.adopt(adoptOpt);
-  check('换目录启动自动找回旧存档',
-    !!adopted && adopted.airline === '找回自测航空' && adopted.saves === 2 && adopted.count === 1,
-    adopted && JSON.stringify(adopted));
-  check('找回只复制不删源文件',
-    fs.existsSync(path.join(oldDat, 'saves', 'slot-2.json'))
-    && fs.existsSync(path.join(newDat, 'saves', 'slot-2.json')),
-    '');
-  check('找回带上备份与浏览器存储',
-    fs.readdirSync(path.join(newDat, 'backups')).length === 1
-    && fs.existsSync(path.join(newDat, 'profile', 'Local Storage', 'ap.ldb')), '');
-  check('已有真实存档时不再导入', Adopt.adopt(adoptOpt) === null, '');
-  check('候选目录扫描包含同级与 APPDATA',
-    Adopt.candidateSaveDirs(adoptOpt).some(d => /dist_pkg[\\/]\.Airlines$/.test(d))
-    && Adopt.candidateSaveDirs(adoptOpt).some(d => /appdata[\\/]data$/.test(d)), '');
-  check('启动接线与菜单找回入口',
-    /adoptOrphanSaves\(\)/.test(fs.readFileSync(path.join(root, 'desktop/main.js'), 'utf8'))
-    && /找回旧目录存档/.test(fs.readFileSync(path.join(root, 'desktop/main.js'), 'utf8'))
-    && fs.existsSync(path.join(root, 'desktop/adopt.js')), '');
+  /* ---------------- 存档位置（v1.0.27）：只读 exe 同目录，不搬档 ----------------
+     exe 在哪个文件夹，就读写那个文件夹下的 .Airlines/saves，有什么档显示什么档。
+     APPDATA 迁入 / 跨目录捡档两套逻辑已移除，这里用源码断言钉死。 */
+  const mainSrcLocal = fs.readFileSync(path.join(root, 'desktop/main.js'), 'utf8');
+  const storeSrcLocal = fs.readFileSync(path.join(root, 'backend/store.js'), 'utf8');
+  const bridgeSrcLocal = fs.readFileSync(path.join(root, 'game/bridge/bridge.js'), 'utf8');
+  check('数据目录锚定 exe 同目录 .Airlines',
+    /path\.join\(exeDir, '\.Airlines'\)/.test(mainSrcLocal)
+    && /const portableRoot = path\.join\(exeDir, '\.Airlines'\)/.test(mainSrcLocal), '');
+  check('存档只读本目录 saves',
+    /path\.join\(dataDir, 'saves'\)/.test(storeSrcLocal)
+    && /api\('\/saves'\)/.test(bridgeSrcLocal), '');
+  check('APPDATA 迁入逻辑已移除',
+    !/function migrateToPortable/.test(mainSrcLocal)
+    && !/migrateToPortable\(\);/.test(mainSrcLocal)
+    && !/mergeDirectory/.test(mainSrcLocal), '');
+  check('跨目录捡档逻辑已移除',
+    !/adoptOrphanSaves/.test(mainSrcLocal)
+    && !/require\('\.\/adopt'\)/.test(mainSrcLocal)
+    && !/找回旧目录存档/.test(mainSrcLocal), '');
+  check('启动不再触发任何搬档',
+    !/migrateToPortable\(\);\s*\/\//.test(mainSrcLocal)
+    && /不再迁移、不再找回/.test(mainSrcLocal), '');
+  check('数据目录说明改为只读同目录语义',
+    /只读 exe 同目录/.test(mainSrcLocal)
+    && /不会从 APPDATA 或其它文件夹搬档/.test(mainSrcLocal), '');
 
   /* L4/L5 Mod 扩展：静态接线检查（完整运行时测试见 npm run verify:mods） */
   const hostSrc = fs.readFileSync(path.join(root, 'game/js/mod/host_v5.1.2.js'), 'utf8');
