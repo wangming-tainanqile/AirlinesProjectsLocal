@@ -549,10 +549,10 @@ async function req(p, opt) {
   vm.runInContext(fs.readFileSync(path.join(root, 'game/js/data/research_v5.1.2.js'), 'utf8'), hbx);
   vm.runInContext(hrSrc, hbx);
   const HR = hbx.HR;
-  /* v5.1.11：编制 = 等级基数 + 每在役机型 5 个持照席位。
-     本组机队 2 个机型（A320 / B738），Lv.1 基数 10 → 10 + 2×5 = 20 */
-  check('行政部模块加载并可解锁', !!HR && HR.unlocked() === true && HR.cap() === 20
-    && HR.capBase() === 10 && HR.capNeed() === 10, 'cap=' + (HR && HR.cap()));
+  /* v5.1.11 / v5.1.27：编制 = 等级基数 + 每架在册飞机 5 个持照席位。
+     本组机队 3 架（2×A320 + 1×B738），Lv.1 基数 10 → 10 + 3×5 = 25 */
+  check('行政部模块加载并可解锁', !!HR && HR.unlocked() === true && HR.cap() === 25
+    && HR.capBase() === 10 && HR.capNeed() === 15, 'cap=' + (HR && HR.cap()));
   const hrRes = hbx.RESEARCH_BY_ID.hr;
   check('行政部五级：编制递增、培训报价递减', hrRes.levels.length === 5 && hrRes.levels[4].cap === 42
     && Math.abs(hrRes.levels[4].trainMul - 0.8) < 1e-9
@@ -591,10 +591,10 @@ async function req(p, opt) {
     return f2.ok === true && f2.dispatch === false && f2.severance === 0
       && hgg.hr.fear === 2 && hgg.hr.stats.fired === 2;
   })(), 'fear=' + hgg.hr.fear);
-  /* 编制上限（= 等级 10 + 2 机型×5 = 20） */
+  /* 编制上限（= 等级 10 + 3 架×5 = 25） */
   let guard = 0;
-  while (hgg.hr.staff.length < 20 && guard++ < 40) HR.hire({ channel: 'campus', role: 'pilot', post: 0 });
-  check('编制上限阻止继续招聘', hgg.hr.staff.length === 20 && HR.canHire('campus', 'maint', 0).ok === false,
+  while (hgg.hr.staff.length < 25 && guard++ < 40) HR.hire({ channel: 'campus', role: 'pilot', post: 0 });
+  check('编制上限阻止继续招聘', hgg.hr.staff.length === 25 && HR.canHire('campus', 'maint', 0).ok === false,
     'n=' + hgg.hr.staff.length);
   /* 调岗 */
   const pA = hgg.hr.staff[0];
@@ -642,9 +642,15 @@ async function req(p, opt) {
   check('培训到期取得机型资格并加技能', pC.types.indexOf('A320') >= 0 && pC.skill > 0 && !pC.training, '');
   const trD = HR.train(pD.id, 'A320');
   check('第二人也能送训', trD.ok === true, JSON.stringify(trD) + ' pC=' + pC.id + ' pD=' + pD.id);
+  /* v5.1.27：同型 2 架按架数要 4 名飞行持照 —— 再送训 2 人 */
+  const pE = hgg.hr.staff[2], pF = hgg.hr.staff[3];
+  const trE = HR.train(pE.id, 'A320'), trF = HR.train(pF.id, 'A320');
+  check('两架同型要 4 名飞行：第三、四人送训', trE.ok === true && trF.ok === true,
+    JSON.stringify({ e: trE, f: trF }).slice(0, 160));
   hrDay += 4; HR.tickDay(hgg, hrDay);
   const cov1 = HR.coverage();
-  check('两架同型机获得资格覆盖', cov1.types.filter(t => t.type === 'A320')[0].ok.pilot === true,
+  check('两架同型机配齐 4 名飞行才获得资格覆盖', cov1.types.filter(t => t.type === 'A320')[0].ok.pilot === true
+      && cov1.types.filter(t => t.type === 'A320')[0].need.pilot === 4,
     JSON.stringify(cov1.types));
   check('未覆盖机型仍在缺口里', cov1.types.filter(t => t.type === 'B738')[0].ok.pilot === false, '');
   HR.debugResign(null);
@@ -726,7 +732,7 @@ async function req(p, opt) {
     'scold=' + lp.scold + ' was=' + scoldWas);
   HR.debugResign(null);
 
-  /* 排班：没人就停飞，缺一档按比例砍班次 */
+  /* 排班：没人就停飞；v5.1.28 起机组按整架飞机配组，缺员停飞对应架数（不拆班凑合） */
   const gate = { cash: 9e9, rep: 50, fleet: [{ type: 'A320' }], hr: { migrated: true } };
   hbx.State.G = gate;
   check('空编制机型可派比例为 0', HR.dispatchRatio('A320') === 0, 'r=' + HR.dispatchRatio('A320'));
@@ -735,9 +741,12 @@ async function req(p, opt) {
   gate.hr.staff.forEach(p => { p.types = ['A320']; });
   check('三档配齐后同型可全天派班', HR.dispatchRatio('A320') === 1, 'r=' + HR.dispatchRatio('A320'));
   gate.hr.staff.splice(2, 1);
-  check('客舱少一人按一半压班次', Math.abs(HR.dispatchRatio('A320') - 0.5) < 1e-9,
+  check('客舱少一人整架停飞（不再用半个机组凑班）', HR.dispatchRatio('A320') === 0,
     'r=' + HR.dispatchRatio('A320'));
-  check('缺员机型不再被判为停飞', HR.grounded().length === 0, '');
+  check('缺口机型进入停飞清单，写明客舱缺 1 人', HR.grounded().length === 1
+    && HR.grounded()[0].cover === 0 && HR.grounded()[0].n === 1
+    && HR.grounded()[0].lack.some(l => l.role === 'cabin' && l.have === 1 && l.need === 2 && l.short === 1),
+    JSON.stringify(HR.grounded()));
   hbx.State.G = hgg;
   /* 老存档与脏字段 */
   const legacyHr = { cash: 1e6, rep: 10, fleet: [], hr: null, airline: { name: '老档' } };
@@ -818,7 +827,10 @@ async function req(p, opt) {
     'lawful=' + cR.lawful);
   E3.setPlan('accel', true);
   const cA = E3.preview(g3);
-  check('加速折旧按折旧基数 60% 加扣', Math.abs((cA.lawful - cR.lawful) - 372000 * 0.6) < 1, 'lawful=' + cA.lawful);
+  /* v1.0.37：折旧口径改为「自购机按年限计提」——
+     这台测试机是租赁机（租金已在经营成本里），所以加速折旧不再额外加扣。 */
+  check('加速折旧只作用于自购机（租赁机租金不重复扣除）',
+    Math.abs((cA.lawful - cR.lawful)) < 1, 'lawful=' + cA.lawful + ' delta=' + (cA.lawful - cR.lawful));
   check('税前扣除越多、应纳越少', cA.due < c1.due, cA.due + ' < ' + c1.due);
   const pay0 = E3.payroll(g3);
   check('筹划方案按人按月计财税成本', pay0 === 12000 + 18000, 'pay=' + pay0);
@@ -2109,8 +2121,464 @@ async function req(p, opt) {
       /key:'hr', name:'人事部'/.test(officeV34Src) && /research:'hrAuto'/.test(officeV34Src)
       && /public\s*=\s*null/.test('public = null') && /function hrDeptState/.test(hrV34Src)
       && /人事部无人在岗，自动招聘不生效/.test(hrV34Src)
-      && /Math\.round\(base\*clamp\(dept\.power,0,2\)\)/.test(hrV34Src)
+      && /Math\.round\(base\*clamp\(dept\.power,0,2\)\*ff\)/.test(hrV34Src)
       && /perType\[t\]=row/.test(hrV34Src) && /人事部在岗/.test(fs.readFileSync(path.join(root, 'game/js/ui/views_v5.1.2.js'), 'utf8')), '');
+  }
+
+  /* ---- v1.0.37：机组门槛死锁修复 / 购机避税 / 查处疏通 / 法定代表人 / 分阶段教学 ---- */
+  {
+    const hrSrcV37 = fs.readFileSync(path.join(root, 'game/js/game/hr_v5.1.2.js'), 'utf8');
+    const econSrcV37 = fs.readFileSync(path.join(root, 'game/js/game/econ_v5.1.2.js'), 'utf8');
+    const tutSrcV37 = fs.readFileSync(path.join(root, 'game/js/ui/tutorial_v5.1.2.js'), 'utf8');
+    const appSrcV37 = fs.readFileSync(path.join(root, 'game/js/app_v5.1.2.js'), 'utf8');
+    const viewsSrcV37 = fs.readFileSync(path.join(root, 'game/js/ui/views_v5.1.2.js'), 'utf8');
+    const htmlV37 = fs.readFileSync(path.join(root, 'game/index.html'), 'utf8');
+
+    /* --- A. 机组门槛：行政部未组建时不设门槛（死锁修复） --- */
+    function crewCtx(hrUnlocked) {
+      const g = { cash: 1e8, rep: 50, fleet: [{ type: 'ATR72' }], hr: { migrated: true }, airline: { name: 'x' } };
+      const ctx = { console, Math, Date, Object, Array, JSON, String, Number, isFinite,
+        State: { G: g, day: () => 1, log: () => {}, emit: () => {} },
+        Research: { has: id => (hrUnlocked ? id === 'hr' : false), level: () => (hrUnlocked ? 1 : 0), nextLevel: () => null },
+        U: { money: n => 'Y' + Math.round(n) } };
+      ctx.window = ctx; vm.createContext(ctx);
+      vm.runInContext(fs.readFileSync(path.join(root, 'game/js/data/research_v5.1.2.js'), 'utf8'), ctx);
+      vm.runInContext(hrSrcV37, ctx);
+      return { ctx, g };
+    }
+    const cA1 = crewCtx(false);
+    check('v1.0.37 未组建行政部时不设机组门槛（不再把新档机队全部停场）',
+      cA1.ctx.HR.dispatchRatio('ATR72') === 1 && cA1.ctx.HR.grounded().length === 0
+      && cA1.ctx.HR.crewGate() === false, 'r=' + cA1.ctx.HR.dispatchRatio('ATR72'));
+    const cA2 = crewCtx(true);
+    check('v1.0.37 组建行政部后门槛照旧生效：空册停场',
+      cA2.ctx.HR.dispatchRatio('ATR72') === 0 && cA2.ctx.HR.grounded().length === 1
+      && cA2.ctx.HR.crewGate() === true, 'r=' + cA2.ctx.HR.dispatchRatio('ATR72'));
+    ['pilot', 'pilot', 'cabin', 'cabin', 'maint'].forEach(rk => {
+      cA2.ctx.HR.hire({ channel: 'campus', role: rk, post: 0 });
+    });
+    cA2.g.hr.staff.forEach(p => { p.types = ['ATR72']; });
+    check('v1.0.37 招齐三档机组后同型可全天派班',
+      cA2.ctx.HR.dispatchRatio('ATR72') === 1 && cA2.ctx.HR.grounded().length === 0, '');
+
+    /* --- B. 购机合法避税：折旧 + 增值税进项税 --- */
+    const ownedAc = { type: 'A320', mode: 'own', acqCost: 78000000, acqDay: 5, vat: Math.round(78000000 * 13 / 113) };
+    const eb4 = econCtx({ done: { econ: { lv: 3 } }, fleet: [ownedAc], cash: 1e9 });
+    const E4 = eb4.Econ, g4 = eb4.State.G;
+    eb4.State.G.fleet[0].acqCost = 78000000;
+    eb4.State.G.fleet[0].vat = Math.round(78000000 * 13 / 113);
+    eb4.State.G.fleet[0].acqDay = 5;
+    E4.setMode('audit');        /* 折旧等成本扣除只在查账征收下认 */
+    check('v1.0.37 自购机按 20 年直线计提月折旧',
+      Math.abs(E4.depMonthly(g4) - 78000000 / 240) < 2, 'dep=' + E4.depMonthly(g4));
+    E4.setPlan('accel', true);
+    check('v1.0.37 加速折旧把折旧年限压到 10 年（扣除额翻倍）',
+      Math.abs(E4.depMonthly(g4) - 78000000 / 120) < 2, 'dep=' + E4.depMonthly(g4));
+    E4.setPlan('accel', false);
+    const pv4 = E4.preview(g4);
+    check('v1.0.37 折旧进入合法扣除，降低应纳税所得额',
+      pv4.lawful >= 78000000 / 240 - 2 && pv4.plans.indexOf('dep') >= 0, 'lawful=' + pv4.lawful);
+    check('v1.0.37 购机进项税未启用时不抵减',
+      pv4.vatAvail === 0 && pv4.vatCut === 0, 'avail=' + pv4.vatAvail);
+    E4.setPlan('vat', true);
+    const pv5 = E4.preview(g4);
+    check('v1.0.37 启用进项税抵扣后留抵可抵减应纳税额',
+      pv5.vatAvail > 0 && pv5.vatCut > 0 && pv5.due < pv4.due,
+      'avail=' + pv5.vatAvail + ' cut=' + pv5.vatCut + ' due=' + pv5.due + ' < ' + pv4.due);
+
+    /* --- C. 稽查案件与公关疏通（贿赂） --- */
+    const eb6 = econCtx({ done: { econ: { lv: 3 } }, fleet: [ownedAc], cash: 1e9 });
+    const E6 = eb6.Econ, g6 = eb6.State.G;
+    g6.tax = g6.tax || {};
+    E6.normalize(g6);
+    g6.tax.audits = 1;          /* 第二次被查才有刑责 */
+    g6.tax.evaded = 400000;     /* 逃税 40 万 ≥ 10 万「数额较大」 */
+    g6.tax.evasion = { hide: 1 };
+    const cashBefore = g6.cash;
+    const aud = E6.runAudit(g6, 60);
+    const cs = E6.openCases(g6);
+    check('v1.0.37 移送公安后立「在办案件」，罚金不当天划扣',
+      aud && aud.convict === true && cs.length === 1 && cs[0].status === 'open'
+      && cs[0].amount > 0 && g6.cash > cashBefore - aud.total - 1,
+      JSON.stringify({ convict: aud && aud.convict, cases: cs.length, amt: cs[0] && cs[0].amount, cash: g6.cash, before: cashBefore }));
+    const noCorp = E6.canBribe(g6, cs[0].id);
+    check('v1.0.37 没有法定代表人在岗时不允许疏通', noCorp.ok === false, noCorp.msg);
+    check('v1.0.37 疏通成功率有基础值与上限', Math.abs(E6.bribeChance(g6, cs[0].id) - 0.35) < 0.001,
+      'p=' + E6.bribeChance(g6, cs[0].id));
+    const payRes = E6.payCase(g6, cs[0].id);
+    check('v1.0.37 认罚结案并从账户划扣罚金',
+      payRes.ok === true && E6.openCases(g6).length === 0 && g6.cash === cashBefore - aud.total - cs[0].amount,
+      JSON.stringify({ cash: g6.cash, expect: cashBefore - aud.total - cs[0].amount }));
+
+    /* 疏通成功路径：把随机数钉死 */
+    const eb7 = econCtx({ done: { econ: { lv: 3 } }, fleet: [ownedAc], cash: 1e9 });
+    const fakeMath = Object.create(Math);
+    fakeMath.random = () => 0.0001;           /* 必成 */
+    eb7.Math = fakeMath;
+    const E7 = eb7.Econ, g7 = eb7.State.G;
+    E7.normalize(g7);
+    g7.tax.audits = 1; g7.tax.evaded = 400000; g7.tax.evasion = { hide: 1 };
+    const aud7 = E7.runAudit(g7, 60);
+    const c7 = E7.openCases(g7)[0];
+    const hrCtx7 = { console, Math, Date, Object, Array, JSON, String, Number, isFinite,
+      State: { G: g7, day: () => 61, log: () => {}, emit: () => {} },
+      Research: { has: () => true, level: () => 1, nextLevel: () => null },
+      U: { money: n => 'Y' + Math.round(n) } };
+    hrCtx7.window = hrCtx7; vm.createContext(hrCtx7);
+    vm.runInContext(fs.readFileSync(path.join(root, 'game/js/data/research_v5.1.2.js'), 'utf8'), hrCtx7);
+    vm.runInContext(hrSrcV37, hrCtx7);
+    hrCtx7.State.G = g7;
+    eb7.HR = hrCtx7.HR;          /* 财税沙箱也要能看到 HR（法定代表人加成） */
+    /* 招一名法定代表人：疏通成功率与罚款减免都应生效 */
+    const corpHire = hrCtx7.HR.hire({ channel: 'social', role: 'corp', post: 1 });
+    check('v1.0.37 法定代表人可招聘且全公司限 1 人',
+      corpHire.ok === true && hrCtx7.HR.hasCorp(g7) === true
+      && hrCtx7.HR.hire({ channel: 'social', role: 'corp', post: 1 }).ok === false, '');
+    check('v1.0.37 法定代表人在岗：疏通成功率 +18 个百分点、罚款减免 15%',
+      Math.abs(hrCtx7.HR.corpBonus(g7) - 0.18) < 0.001 && hrCtx7.HR.corpFineCut(g7) === 0.15,
+      'bonus=' + hrCtx7.HR.corpBonus(g7) + ' cut=' + hrCtx7.HR.corpFineCut(g7));
+    const corpChance = E7.bribeChance(g7, c7.id);
+    check('v1.0.37 法定代表人在岗后疏通成功率提高到 53%',
+      Math.abs(corpChance - 0.53) < 0.001, 'p=' + corpChance);
+    const br7 = E7.bribeCase(g7, c7.id);
+    check('v1.0.37 疏通成功：罚金免予缴纳、案件结案',
+      br7.ok === true && br7.success === true && E7.openCases(g7).length === 0, JSON.stringify(br7));
+
+    /* 逾期不处理：自动判决加罚 */
+    const eb8 = econCtx({ done: { econ: { lv: 3 } }, fleet: [ownedAc], cash: 1e9 });
+    const E8 = eb8.Econ, g8 = eb8.State.G;
+    E8.normalize(g8);
+    g8.tax.audits = 1; g8.tax.evaded = 400000; g8.tax.evasion = { hide: 1 };
+    E8.runAudit(g8, 60);
+    const c8 = E8.openCases(g8)[0];
+    const amt8 = c8.amount;
+    const cash8 = g8.cash;
+    E8.tickCases(g8, c8.due + 1);
+    check('v1.0.37 案件逾期未处理自动判决，罚金加罚两成',
+      E8.openCases(g8).length === 0 && g8.cash < cash8
+      && Math.abs((cash8 - g8.cash) - Math.round(amt8 * 1.2)) < 2,
+      JSON.stringify({ cash: cash8, after: g8.cash, amt: amt8 }));
+
+    /* --- D. 界面与教学 --- */
+    check('v1.0.37 教学系统分阶段、解锁驱动并提供教学手册',
+      /第一阶段 · 开局/.test(tutSrcV37) && /第二阶段 · 系统与模块/.test(tutSrcV37)
+      && /第三阶段 · 扩张/.test(tutSrcV37) && /function scan\(g\)/.test(tutSrcV37)
+      && /unlocked\(l,g\)/.test(tutSrcV37) && /function guide\(\)/.test(tutSrcV37)
+      && /id="btn-guide"/.test(htmlV37) && /case 'coach-guide'/.test(appSrcV37)
+      && /case 'tut-go'/.test(appSrcV37) && /case 'tax-case-bribe'/.test(appSrcV37)
+      && /case 'tax-case-pay'/.test(appSrcV37), '');
+    check('v1.0.37 教学覆盖新增的三项玩法',
+      /id:'taxacq'/.test(tutSrcV37) && /id:'case'/.test(tutSrcV37) && /id:'corp'/.test(tutSrcV37)
+      && /购机避税/.test(viewsSrcV37) && /公关疏通/.test(viewsSrcV37)
+      && /购机增值税进项抵扣/.test(econSrcV37), '');
+    check('v1.0.37 招聘弹窗给出法定代表人唯一性提示',
+      /全公司限 1 人/.test(viewsSrcV37) && /unique:r\.unique/.test(hrSrcV37)
+      && /公司已有一位/.test(hrSrcV37), '');
+
+    /* --- E. 未开航时的固定开支（公平性） --- */
+    {
+      const stateSrcV37 = fs.readFileSync(path.join(root, 'game/js/game/state_v5.1.2.js'), 'utf8');
+      check('v1.0.37 未开航时总部只按底数计，开航后回到 6000/天',
+        /function hqDaily\(g\)/.test(stateSrcV37) && /\(live\?6000:1500\)/.test(stateSrcV37)
+        && /State\.hqDaily\(g\)/.test(fs.readFileSync(path.join(root, 'game/js/game/sim_v5.1.2.js'), 'utf8'))
+        && /还没开航（无机队、无航线）/.test(viewsSrcV37), '');
+    }
+
+    /* --- E2. v1.0.38：空档人员薪酬归零（起飞死锁的最后一环） --- */
+    {
+      const stateSrcV38 = fs.readFileSync(path.join(root, 'game/js/game/state_v5.1.2.js'), 'utf8');
+      const msBody = (stateSrcV38.match(/function monthlyStaff\(\)\{[\s\S]*?\n  \}/) || [''])[0];
+      check('v1.0.38 未组建行政部时完全空档不扣人员薪酬（无 6000*30 底数）',
+        /var live=\(\(G\.fleet\|\|\[\]\)\.length>0\)\|\|\(\(G\.routes\|\|\[\]\)\.length>0\)/.test(msBody)
+        && /if\(!live\) return Math\.round\(subOverhead\(\)\+office\+union\+welfare\+insure\)/.test(msBody),
+        'msBody=' + msBody.slice(0, 120));
+      check('v1.0.38 有业务时仍按 6000/机队/航线规模估算（老口径不变）',
+        /\(6000\*30\)\+G\.fleet\.length\*3600\*30\+G\.routes\.length\*1500\*30/.test(msBody), '');
+      const cl = fs.readFileSync(path.join(root, 'game/js/data/changelog_v5.1.2.js'), 'utf8');
+      check('v1.0.38 更新日志仍保留该版本条目',
+        /v:'5\.1\.22'/.test(cl) && /空档不再倒扣行政成本/.test(cl), '');
+    }
+
+    /* --- E3. v1.0.39：开局零摩擦（行政部首级免费 + 通行证 1 级 110 研究点） --- */
+    {
+      const rdSrcV39 = fs.readFileSync(path.join(root, 'game/js/data/research_v5.1.2.js'), 'utf8');
+      const passSrcV39 = fs.readFileSync(path.join(root, 'game/js/game/pass_v5.1.2.js'), 'utf8');
+      const clSrcV39 = fs.readFileSync(path.join(root, 'game/js/data/changelog_v5.1.2.js'), 'utf8');
+      check('v1.0.39 行政部首级 0 研究点（顶层 cost 与 Lv.1 均为 0，Lv.2 仍 150）',
+        /\{ id:'hr', cat:'module', name:'行政部', cost:0, req:\[\]/.test(rdSrcV39)
+        && /name:'人事科', cost:0, cap:10/.test(rdSrcV39)
+        && /name:'人力资源部', cost:150/.test(rdSrcV39), '');
+      check('v1.0.39 通行证 1 级基础档奖励 110 研究点并可到账',
+        /if\(lv===1\) r\.f=\{rp:110\}/.test(passSrcV39)
+        && /if\(r\.rp&&window\.Research\) Research\.add\(r\.rp\)/.test(passSrcV39), '');
+      check('v1.0.39 更新日志仍保留该版本条目',
+        /v:'5\.1\.23'/.test(clSrcV39) && /行政部首级免费/.test(clSrcV39), '');
+    }
+
+    /* --- E4. v1.0.40：可派机组加权口径 + 一键补齐机型资格 --- */
+    {
+      const hrSrcV40 = fs.readFileSync(path.join(root, 'game/js/game/hr_v5.1.2.js'), 'utf8');
+      const viewsSrcV40 = fs.readFileSync(path.join(root, 'game/js/ui/views_v5.1.2.js'), 'utf8');
+      const appSrcV40 = fs.readFileSync(path.join(root, 'game/js/app_v5.1.2.js'), 'utf8');
+      const clSrcV40 = fs.readFileSync(path.join(root, 'game/js/data/changelog_v5.1.2.js'), 'utf8');
+      check('v1.0.40 HR 提供加权可派比例与一键补齐 API',
+        /dispatchAvg:Math\.round\(weighted\*100\)\/100/.test(hrSrcV40)
+        && /H\.fillCrew=function\(\)/.test(hrSrcV40)
+        && /wAcc\+=r; wSum\+\+/.test(hrSrcV40), '');
+      check('v1.0.40 grounded() 写明缺哪个岗位几人（按架数计 · v5.1.28 起带可保障架数）',
+        /row\.lack\.push\(\{role:r\.key,name:r\.name,have:have,need:want,short:want-have,n:st\.n\}\)/.test(hrSrcV40), '');
+      check('v1.0.40 UI 可派机组用加权口径 + 一键补齐按钮与事件',
+        /var dutyAvg=\(s\.dispatchAvg!=null\)\?s\.dispatchAvg:s\.dispatchMin/.test(viewsSrcV40)
+        && /data-act="hr-fill-crew"/.test(viewsSrcV40)
+        && /case 'hr-fill-crew'/.test(appSrcV40), '');
+      check('v1.0.40 更新日志仍保留该版本条目',
+        /v:'5\.1\.24'/.test(clSrcV40) && /按机队加权/.test(clSrcV40), '');
+    }
+
+    /* --- E5. v1.0.41：薪酬结构 / 缴费基数 / 合法解除 / 人事自动化 --- */
+    {
+      const hrSrcV41 = fs.readFileSync(path.join(root, 'game/js/game/hr_v5.1.2.js'), 'utf8');
+      const rdSrcV41 = fs.readFileSync(path.join(root, 'game/js/data/research_v5.1.2.js'), 'utf8');
+      const simSrcV41 = fs.readFileSync(path.join(root, 'game/js/game/sim_v5.1.2.js'), 'utf8');
+      const viewsSrcV41 = fs.readFileSync(path.join(root, 'game/js/ui/views_v5.1.2.js'), 'utf8');
+      const appSrcV41 = fs.readFileSync(path.join(root, 'game/js/app_v5.1.2.js'), 'utf8');
+      const clSrcV41 = fs.readFileSync(path.join(root, 'game/js/data/changelog_v5.1.2.js'), 'utf8');
+      check('v1.0.41 HR 提供浮动工资、缴费基数与成本 API',
+        /H\.payInfo=function/.test(hrSrcV41)
+        && /function benefitBase\(p\)/.test(hrSrcV41)
+        && /function payrollCost\(p\)/.test(hrSrcV41)
+        && /H\.setPayMode=function/.test(hrSrcV41)
+        && /H\.setBaseMode=function/.test(hrSrcV41), '');
+      check('v1.0.41 敬业度与跳槽概率按实际到手工资计算',
+        /function moodOf\(p\)\{\s*var ratio=paidSalary\(p\)/.test(hrSrcV41)
+        && /function resignP\(p\)\{\s*var ratio=paidSalary\(p\)/.test(hrSrcV41), '');
+      check('v1.0.41 HR 提供多种合法解除方式与自动化管理',
+        /H\.fireOptions=function/.test(hrSrcV41)
+        && /H\.fireWithMode=function/.test(hrSrcV41)
+        && /H\.autoManage=function/.test(hrSrcV41)
+        && /HR\.autoManage\(g,dayIdx\)/.test(simSrcV41), '');
+      check('v1.0.41 研究等级带制度能力与自动化字段',
+        /neg:0\.08, fault:0\.35, flex:0\.20/.test(rdSrcV41)
+        && /autoTrain:0, autoPromote:0, autoRenew:false, autoPay:0/.test(rdSrcV41)
+        && /autoRenew:true,\s*autoPay:3/.test(rdSrcV41), '');
+      check('v1.0.41 行政页有缴费基数、薪酬结构与自动化入口',
+        /function hrPaySec\(s\)/.test(viewsSrcV41)
+        && /data-act="hr-base-mode"/.test(viewsSrcV41)
+        && /data-act="hr-pay-mode-all"/.test(viewsSrcV41)
+        && /data-act="hr-auto-manage-now"/.test(viewsSrcV41)
+        && /case 'hr-base-mode'/.test(appSrcV41)
+        && /case 'hr-pay-mode-all'/.test(appSrcV41)
+        && /case 'hr-auto-manage-now'/.test(appSrcV41), '');
+      check('v1.0.41 历史条目保留（浮动工资 / 缴费基数）',
+        /v:'5\.1\.25'/.test(clSrcV41)
+        && /浮动工资与缴费基数/.test(clSrcV41), '');
+    }
+
+    /* --- E6. v1.0.42：公益捐赠税前扣除 / 对公业务竞标 --- */
+    {
+      const econSrcV42 = fs.readFileSync(path.join(root, 'game/js/game/econ_v5.1.2.js'), 'utf8');
+      const tdSrcV42 = fs.readFileSync(path.join(root, 'game/js/game/tender_v5.1.2.js'), 'utf8');
+      const tdDataV42 = fs.readFileSync(path.join(root, 'game/js/data/tender_v5.1.2.js'), 'utf8');
+      const simSrcV42 = fs.readFileSync(path.join(root, 'game/js/game/sim_v5.1.2.js'), 'utf8');
+      const viewsSrcV42 = fs.readFileSync(path.join(root, 'game/js/ui/views_v5.1.2.js'), 'utf8');
+      const appSrcV42 = fs.readFileSync(path.join(root, 'game/js/app_v5.1.2.js'), 'utf8');
+      const stateSrcV42 = fs.readFileSync(path.join(root, 'game/js/game/state_v5.1.2.js'), 'utf8');
+      const idxSrcV42 = fs.readFileSync(path.join(root, 'game/index.html'), 'utf8');
+      const clSrcV42 = fs.readFileSync(path.join(root, 'game/js/data/changelog_v5.1.2.js'), 'utf8');
+      check('v1.0.42 捐赠：12% 限额 / 结转 3 年 / 核定不认 / 声望',
+        /DONATE_CAP=0\.12/.test(econSrcV42)
+        && /DONATE_CARRY=1080/.test(econSrcV42)
+        && /E\.donateCap=donateCap/.test(econSrcV42)
+        && /E\.donatePreview=function/.test(econSrcV42)
+        && /E\.donate=function/.test(econSrcV42)
+        && /out\.donateCut=Math\.min/.test(econSrcV42), '');
+      check('v1.0.42 对公：模块与数据落地',
+        /window\.Tender=T/.test(tdSrcV42)
+        && /T\.genOne=genOne/.test(tdSrcV42)
+        && /T\.placeBid=function/.test(tdSrcV42)
+        && /T\.winChance=winChance/.test(tdSrcV42)
+        && /T\.bribeRisk=bribeRisk/.test(tdSrcV42)
+        && /T\.settlePerform=function/.test(tdSrcV42)
+        && /window\.TENDER_DATA=D/.test(tdDataV42)
+        && /TYPES=\[/.test(tdDataV42), '');
+      check('v1.0.42 对公：正常评分用报价 / 名誉 / 质量，贿赂抬概率设上限',
+        /var score=w\.price\*price\+w\.rep\*repS\+w\.qual\*qual/.test(tdSrcV42)
+        && /B\.maxBoost\|\|0\.30/.test(tdSrcV42)
+        && /clamp\(raw,\(B\.minBoost/.test(tdSrcV42)
+        && /Math\.random\(\)<bribeRisk/.test(tdSrcV42), '');
+      check('v1.0.42 对公：模拟与存档接线',
+        /Tender\.tickDay\(g,dayIdx\)/.test(simSrcV42)
+        && /Tender\.settlePerform\(g,dayIdx\)/.test(simSrcV42)
+        && /Tender\.normalize\(G\)/.test(stateSrcV42)
+        && /tender: null/.test(stateSrcV42)
+        && /js\/game\/tender_v5\.1\.2\.js/.test(idxSrcV42)
+        && /js\/data\/tender_v5\.1\.2\.js/.test(idxSrcV42), '');
+      check('v1.0.42 界面与事件接线',
+        /function donatePanel\(s\)/.test(viewsSrcV42)
+        && /UI\.openDonate=function/.test(viewsSrcV42)
+        && /function tenderMarketHTML\(\)/.test(viewsSrcV42)
+        && /UI\.openTenderBid=function/.test(viewsSrcV42)
+        && /case 'donate-open'/.test(appSrcV42)
+        && /case 'td-bid-open'/.test(appSrcV42), '');
+      check('v1.0.42 版本与更新日志落地',
+        /GAME_VER = '5\.1\.\d+'/.test(clSrcV42)
+        && /v:'5\.1\.26'/.test(clSrcV42)
+        && /公益捐赠避税/.test(clSrcV42)
+        && /"version": "1\.0\.\d+"/.test(fs.readFileSync(path.join(root, 'package.json'), 'utf8')), '');
+    }
+
+    /* --- E7. v1.0.43：机组需求按飞机架数 / 检查更新（GitHub Releases） --- */
+    {
+      const hrSrcV43 = fs.readFileSync(path.join(root, 'game/js/game/hr_v5.1.2.js'), 'utf8');
+      const viewsSrcV43 = fs.readFileSync(path.join(root, 'game/js/ui/views_v5.1.2.js'), 'utf8');
+      const appSrcV43 = fs.readFileSync(path.join(root, 'game/js/app_v5.1.2.js'), 'utf8');
+      const idxSrcV43 = fs.readFileSync(path.join(root, 'game/index.html'), 'utf8');
+      const upSrcV43 = fs.readFileSync(path.join(root, 'game/js/game/update_v5.1.2.js'), 'utf8');
+      const mainSrcV43 = fs.readFileSync(path.join(root, 'desktop/main.js'), 'utf8');
+      const clSrcV43 = fs.readFileSync(path.join(root, 'game/js/data/changelog_v5.1.2.js'), 'utf8');
+      const pkgV43 = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+      check('v1.0.43 机组需求按每架飞机计（同型多架按架数累计）',
+        /function fleetCount\(g\)/.test(hrSrcV43)
+        && (/var want=r\.need\*n/.test(hrSrcV43)
+          || /var want=roleNeedN\*\(counts\[t\]\|\|1\)/.test(hrSrcV43))
+        && /per=Math\.max\(1,Math\.ceil\(nFleet\/Math\.max\(1,types\.length\)\)\)/.test(hrSrcV43)
+        && (/n\*seatsPerPlane\(\)/.test(hrSrcV43) || /c\[k\]\*seatsOfType\(k\)/.test(hrSrcV43))
+        && /H\.autoPolicy=function\(g\)\{[\s\S]*?fleetFactor:ff/.test(hrSrcV43), '');
+      check('v1.0.43 界面与教学改为每架飞机口径',
+        (/每架飞机 飞行 2 \/ 客舱 2 \/ 机务 1/.test(viewsSrcV43)
+          || /每架客机 飞行 2 \/ 客舱 2 \/ 机务 1/.test(viewsSrcV43))
+        && /每架飞机需 |每架客机需 /.test(viewsSrcV43)
+        && /缺口按飞机架数计/.test(viewsSrcV43), '');
+      check('v1.0.43 检查更新模块（GitHub Releases latest / 版本比较 / 缓存）',
+        /UP\.REPO='wangming-tainanqile\/AirlinesProjectsLocal'/.test(upSrcV43)
+        && /UP\.API='https:\/\/api\.github\.com\/repos\/'\+UP\.REPO\+'\/releases\/latest'/.test(upSrcV43)
+        && /function parseVer\(/.test(upSrcV43) && /function cmpVer\(/.test(upSrcV43)
+        && /UP\.check=function\(opt\)/.test(upSrcV43)
+        && /st===403/.test(upSrcV43) && /CACHE_KEY='ap_update_cache_v1'/.test(upSrcV43), '');
+      check('v1.0.43 检查更新入口与 Electron 外链处理',
+        /js\/game\/update_v5\.1\.2\.js/.test(idxSrcV43)
+        && /id="btn-update"/.test(idxSrcV43)
+        && /data-act="update-check"/.test(appSrcV43)
+        && /UI\.openUpdateCheck=function/.test(appSrcV43)
+        && /case 'update-check'/.test(appSrcV43)
+        && /case 'update-open'/.test(appSrcV43)
+        && /setWindowOpenHandler/.test(mainSrcV43)
+        && /checkUpdateFromMenu/.test(mainSrcV43)
+        && /label: '检查更新…'/.test(mainSrcV43), '');
+      check('v1.0.43 更新日志保留 5.1.27 条目与版本字段',
+        /v:'5\.1\.27'/.test(clSrcV43)
+        && /GAME_VER = '5\.1\.\d+'/.test(clSrcV43)
+        && /APP_VER = '\d+\.\d+\.\d+'/.test(clSrcV43)
+        && /^\d+\.\d+\.\d+$/.test(pkgV43.version), 'pkg=' + pkgV43.version);
+    }
+
+    /* --- E8. v1.0.44：机组整架配组 / 机队页实时刷新 --- */
+    {
+      const hrSrcV44 = fs.readFileSync(path.join(root, 'game/js/game/hr_v5.1.2.js'), 'utf8');
+      const simSrcV44 = fs.readFileSync(path.join(root, 'game/js/game/sim_v5.1.2.js'), 'utf8');
+      const viewsSrcV44 = fs.readFileSync(path.join(root, 'game/js/ui/views_v5.1.2.js'), 'utf8');
+      const appSrcV44 = fs.readFileSync(path.join(root, 'game/js/app_v5.1.2.js'), 'utf8');
+      const tutSrcV44 = fs.readFileSync(path.join(root, 'game/js/ui/tutorial_v5.1.2.js'), 'utf8');
+      const clSrcV44 = fs.readFileSync(path.join(root, 'game/js/data/changelog_v5.1.2.js'), 'utf8');
+      const pkgV44 = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+      check('v1.0.44 机组按整架飞机配组（floor(持照人数/每架需求)，逐机判定 uid）',
+        /function crewStat\(g,type\)/.test(hrSrcV44)
+        && (/Math\.floor\(\(have\[r\.key\]\|\|0\)\/r\.need\)/.test(hrSrcV44)
+          || /Math\.floor\(\(have\[r\.key\]\|\|0\)\/roleNeedN\)/.test(hrSrcV44))
+        && /function dispatchRatio\(type,uid\)/.test(hrSrcV44)
+        && /H\.crewCover=function\(type\)/.test(hrSrcV44)
+        && /st\.uids\.indexOf\(uid\)>=0\?1:0/.test(hrSrcV44)
+        && /cover:st\.cover/.test(hrSrcV44)
+        && /dispatchCover:coverSum,dispatchTotal:fleetAll/.test(hrSrcV44), '');
+      check('v1.0.44 模拟派班：逐机判定，排不进机组名单当天停飞（不再按比例凑）',
+        /HR\.dispatchRatio\(a\.type,a\.uid\)/.test(simSrcV44)
+        && /if\(crewRatio<=0\) fd=0;/.test(simSrcV44)
+        && /HR\.crewCover\(a\.type\)/.test(simSrcV44)
+        && /机组只够整架配/.test(simSrcV44), '');
+      check('v1.0.44 机队页实时刷新：动态 body 补丁 + 250ms 主循环调用',
+        /UI\.liveFleet=function\(\)/.test(viewsSrcV44)
+        && /function fleetBodyHTML\(a\)/.test(viewsSrcV44)
+        && /function fleetBodyKey\(a\)/.test(viewsSrcV44)
+        && /data-lf="eta"/.test(viewsSrcV44)
+        && /data-lf="prog"/.test(viewsSrcV44)
+        && /data-lf="condbar"/.test(viewsSrcV44)
+        && /data-lf="kfly"/.test(viewsSrcV44)
+        && /if\(currentView==='fleet'&&window\.UI&&UI\.liveFleet\) UI\.liveFleet\(\);/.test(appSrcV44), '');
+      check('v1.0.44 行政页 / 教学 / 日志改为整架配组与「可派 X/Y 架」口径',
+        /cc\.cover\+'\/'\+cc\.n\+' 架'/.test(viewsSrcV44)
+        && /按整架配组/.test(viewsSrcV44)
+        && /dispatchCover/.test(viewsSrcV44)
+        && /整架飞机配组/.test(tutSrcV44), '');
+      check('v1.0.44 版本号一致（5.1.28 / 1.0.44）与更新日志',
+        /GAME_VER = '5\.1\.28'/.test(clSrcV44)
+        && /APP_VER = '1\.0\.44'/.test(clSrcV44)
+        && /v:'5\.1\.28'/.test(clSrcV44)
+        && /GAME_VER_NOTE = '机组整架配组/.test(clSrcV44)
+        && pkgV44.version === '1.0.44', 'pkg=' + pkgV44.version);
+    }
+
+    /* --- F. 教学系统行为（迁移 / 推进 / 解锁插入 / 手册 / 恢复） --- */
+    {
+      function mkEl() {
+        return {
+          _html: '',
+          classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); },
+            toggle(c, on) { if (on === undefined) { this._s.has(c) ? this._s.delete(c) : this._s.add(c); }
+              else if (on) this._s.add(c); else this._s.delete(c); },
+            contains(c) { return this._s.has(c); } },
+          get innerHTML() { return this._html; }, set innerHTML(v) { this._html = v; }
+        };
+      }
+      function tutCtx(done) {
+        const g = { cash: 8e6, rep: 30, hour: 6, fleet: [], routes: [], bases: { CTU: { hq: true } }, subs: [],
+          stats: { flights: 3 }, service: { cabin: 1, catering: 1, lounge: 1, ife: 1, crew: 1 },
+          research: { pts: 0, done: done || {}, labs: {} }, hr: { staff: [] }, stock: null,
+          tutorial: { step: 0, skipped: false, done: false, flags: {}, v: 2 } };
+        const coach = mkEl();
+        const ctx = { console, Math, Date, Object, Array, JSON, String, Number, isFinite,
+          document: { getElementById: id => (id === 'coach' ? coach : null), querySelectorAll: () => [],
+            body: { classList: { add() {}, remove() {} } } },
+          State: { G: g, day: () => 1, log: () => {}, emit: () => {} },
+          Research: { has: id => !!((done || {})[id]), level: () => 1, nextLevel: () => null },
+          U: { esc: s => String(s == null ? '' : s) },
+          UI: { toast: () => {}, modal: o => { ctx.__modal = o; return mkEl(); }, closeModal: () => {} },
+          App: { switchView: v => { ctx.__view = v; } } };
+        ctx.window = ctx; vm.createContext(ctx);
+        vm.runInContext(tutSrcV37, ctx);
+        return { ctx, g, coach };
+      }
+      const t1 = tutCtx({});
+      t1.ctx.Tutorial.init();
+      check('v1.0.37 教学：老存档迁移到 v3 并排出起步课程',
+        t1.g.tutorial.v === 3 && t1.g.tutorial.queue[0] === 'welcome'
+        && /欢迎登机/.test(t1.coach.innerHTML) && /data-act="coach-guide"/.test(t1.coach.innerHTML), '');
+      t1.ctx.Tutorial.go();
+      check('v1.0.37 教学：点主按钮跳到对应页面并记录',
+        t1.ctx.__view === 'map' && t1.g.tutorial.flags.go_welcome === true, '');
+      t1.ctx.Tutorial.next();
+      check('v1.0.37 教学：跳过一课后队列前进',
+        t1.g.tutorial.done.indexOf('welcome') >= 0 && t1.g.tutorial.queue[0] === 'wallet', '');
+      const t2 = tutCtx({});
+      t2.ctx.Tutorial.init();
+      check('v1.0.37 教学：未解锁的模块课程不入队',
+        !t2.g.tutorial.queue.some(id => id === 'hr'), JSON.stringify(t2.g.tutorial.queue));
+      t2.g.research.done.hr = 1;
+      t2.ctx.Tutorial.scan(t2.g);
+      check('v1.0.37 教学：解锁行政部后自动插入模块课程',
+        t2.g.tutorial.queue.indexOf('hr') >= 0 && t2.g.tutorial.queue.indexOf('corp') >= 0,
+        JSON.stringify(t2.g.tutorial.queue));
+      t2.ctx.Tutorial.guide();
+      check('v1.0.37 教学：教学手册列出全部课程并能恢复教学',
+        !!t2.ctx.__modal && t2.ctx.__modal.body.indexOf('法定代表人') >= 0
+        && /coach-guide-start/.test(t2.ctx.__modal.footer || '')
+        && t2.ctx.Tutorial.lessons.length >= 24 && t2.ctx.Tutorial.phases.length === 3, '');
+      const t3 = tutCtx({});
+      t3.ctx.Tutorial.init();
+      t3.ctx.Tutorial.skip();
+      t3.ctx.Tutorial.startAgain();
+      check('v1.0.37 教学：跳过后可以从手册恢复',
+        t3.g.tutorial.skipped === false && t3.ctx.Tutorial.active === true, '');
+    }
   }
 
   console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');

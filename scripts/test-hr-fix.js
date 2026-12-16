@@ -180,32 +180,38 @@ ok('盲招仍走原报价制（向后兼容）', () => {
    v5.1.11：编制上限必须跟着机型数走，机型 ID 大小写必须归一
    ============================================================ */
 
-ok('编制 = 等级基数 + 每型 5 个持照席位', () => {
+ok('编制 = 等级基数 + 每架 5 个持照席位', () => {
   const e = makeEnv({ hrUnlocked: true, hrLevel: 1, fleet: [{ type: 'C909' }, { type: 'A320neo' }, { type: 'B738' }] });
   assert(e.HR.capBase() === 12, '等级基数应为 12，得到 ' + e.HR.capBase());
-  assert(e.HR.capNeed() === 15, '3 个机型应折 15 人，得到 ' + e.HR.capNeed());
+  assert(e.HR.capNeed() === 15, '3 架飞机应折 15 人，得到 ' + e.HR.capNeed());
   assert(e.HR.cap() === 27, 'cap 应为 27，得到 ' + e.HR.cap());
 });
 
-ok('同一机型的大小写变体只算一个机型', () => {
+ok('同型多架按架数占席，大小写变体仍各算一架', () => {
   const e = makeEnv({ hrUnlocked: true, hrLevel: 1, fleet: [{ type: 'A320neo' }, { type: 'A320NEO' }, { type: 'A319neo' }] });
-  assert(e.HR.capNeed() === 10, '去重后 2 个机型应折 10 人，得到 ' + e.HR.capNeed());
+  assert(e.HR.capNeed() === 15, '3 架在册（大小写归一后仍是 3 架）应折 15 人，得到 ' + e.HR.capNeed());
 });
 
 ok('机型资格匹配大小写无关（不会再误判停场）', () => {
   const fleet = [{ type: 'A320NEO' }, { type: 'A320NEO' }];
   const e = makeEnv({ hrUnlocked: true, hrLevel: 1, fleet });
   e.HR.normalize(e.g);
-  /* 两人按规范 id 登记，机队写的是大写 —— 旧实现会当成「无持照机组」直接 0 派遣 */
+  /* 2 架同型需 4 飞 / 4 客 / 2 机务；按规范 id 登记、机队写大写 —— 旧实现会当成「无持照机组」直接 0 派遣 */
+  const mk = (id, name, role, salary) => ({ id, name, role, post: 1, exp: 5, skill: 50, salary,
+    types: ['A320neo'], hired: 1, benefits: {}, mood: 70 });
   e.g.hr.staff = [
-    { id: 'P1', name: '甲', role: 'pilot', post: 1, exp: 5, skill: 50, salary: 30000, types: ['A320neo'], hired: 1, benefits: {}, mood: 70 },
-    { id: 'P2', name: '乙', role: 'pilot', post: 1, exp: 5, skill: 50, salary: 30000, types: ['A320neo'], hired: 1, benefits: {}, mood: 70 },
-    { id: 'P3', name: '丙', role: 'cabin', post: 1, exp: 5, skill: 50, salary: 15000, types: ['A320neo'], hired: 1, benefits: {}, mood: 70 },
-    { id: 'P4', name: '丁', role: 'cabin', post: 1, exp: 5, skill: 50, salary: 15000, types: ['A320neo'], hired: 1, benefits: {}, mood: 70 },
-    { id: 'P5', name: '戊', role: 'maint', post: 1, exp: 5, skill: 50, salary: 19000, types: ['A320neo'], hired: 1, benefits: {}, mood: 70 }
+    mk('P1', '甲', 'pilot', 30000), mk('P2', '乙', 'pilot', 30000),
+    mk('P3', '丙', 'pilot', 30000), mk('P4', '丁', 'pilot', 30000),
+    mk('P5', '戊', 'cabin', 15000), mk('P6', '己', 'cabin', 15000),
+    mk('P7', '庚', 'cabin', 15000), mk('P8', '辛', 'cabin', 15000),
+    mk('P9', '壬', 'maint', 19000), mk('P10', '癸', 'maint', 19000)
   ];
-  assert(e.HR.dispatchRatio('A320NEO') === 1, '三档齐全应可派 100%，得到 ' + e.HR.dispatchRatio('A320NEO'));
+  assert(e.HR.dispatchRatio('A320NEO') === 1, '两架同型配齐 4/4/2 应可派 100%，得到 ' + e.HR.dispatchRatio('A320NEO'));
   assert(e.HR.dispatchRatio('A320neo') === 1, '换小写写法也应命中同一批人');
+  /* 同型 2 架：少 2 名飞行就只剩 2/4 = 50% 可派（同型多架按架数累计） */
+  e.g.hr.staff = e.g.hr.staff.filter(p => p.id !== 'P3' && p.id !== 'P4');
+  assert(Math.abs(e.HR.dispatchRatio('A320NEO') - 0.5) < 1e-9,
+    '2 架只配 2 名飞行应压到 50%，得到 ' + e.HR.dispatchRatio('A320NEO'));
 });
 
 ok('多机型时期编制不再被 42 人天花板卡死', () => {

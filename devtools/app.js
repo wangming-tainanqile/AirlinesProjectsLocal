@@ -359,7 +359,27 @@ function renderPersonnel(rep) {
           <tr><td class="lbl">部门月报</td><td>${rp.count} 期${rp.latest ? ' · 最新第 ' + rp.latest.m + ' 月 / ' + rp.latest.depts.length + ' 个部门' : ''}</td></tr>
         </table>`;
       })()}
-      <p>「重置自动招聘」清掉本月标记，下次月度结算可再招一次；「清空月报」只删报告，不影响人员。</p>
+      <p>「重置自动招聘」同时清掉本月招聘与自动化标记，下次结算可再跑一次；「清空月报」只删报告，不影响人员。</p>
+    </div>
+    <div class="card">
+      <h3>薪酬结构与缴费基数（v5.1.25）</h3>
+      ${(() => {
+        const p = r.payroll || { mode:'full', variable:0, avgRate:0, full:0, benefit:0, saved:0, exposure:0, autoMgmtLastMonth:-1 };
+        return `<table class="mini">
+          <tr><td class="lbl">缴费基数口径</td><td>${p.mode === 'base' ? '合同基础工资' : '工资总额'}</td></tr>
+          <tr><td class="lbl">平均公司费率</td><td>${Number(p.avgRate || 0).toFixed(1)}%</td></tr>
+          <tr><td class="lbl">浮动工资</td><td>${p.variable || 0} 人</td></tr>
+          <tr><td class="lbl">全额口径险金</td><td>${money(p.full || 0)}</td></tr>
+          <tr><td class="lbl">实际险金 / 每月少缴</td><td>${money(p.benefit || 0)} / ${money(p.saved || 0)}</td></tr>
+          <tr><td class="lbl">稽核补缴敞口</td><td>${money(p.exposure || 0)}</td></tr>
+          <tr><td class="lbl">自动化本月已执行</td><td>${(p.autoMgmtLastMonth || -1) >= 0 ? '是（第 ' + p.autoMgmtLastMonth + ' 月）' : '否'}</td></tr>
+        </table>`;
+      })()}
+      <p>名义总包与到手不因结构变化而改变，敬业度与跳槽不受影响；只有基数低于全额时才产生补缴敞口。</p>
+      <p><button class="btn" data-pr="baseModeFull">按工资总额缴费</button>
+        <button class="btn" data-pr="baseModeBase">按基础工资缴费</button>
+        <button class="btn" data-pr="payShapeVar">全员转浮动</button>
+        <button class="btn" data-pr="payShapeFixed">全员转固定</button></p>
     </div>
     <div class="card">
       <h3>保险业（v5.1.17）</h3>
@@ -410,6 +430,32 @@ function renderPersonnel(rep) {
         <tr><td class="lbl">整改期</td><td>${r.tax.cooldownLeft ? '还需 ' + r.tax.cooldownLeft + ' 天' : '无'}</td></tr>
         <tr><td class="lbl">在账方案</td><td>${r.tax.plans.concat(r.tax.evasion).join('、') || '无'}</td></tr>
       </table>
+      ${(() => {
+        const dn = r.tax.donate || { yearAmt:0, cap:0, carry:0, total:0, hist:[] };
+        return `<table class="mini" style="margin-top:8px">
+          <tr><td class="lbl">公益捐赠 · 本年</td><td>${money(dn.yearAmt)}（累计 ${money(dn.total)}）</td></tr>
+          <tr><td class="lbl">可扣限额 / 结转</td><td>${money(dn.cap)} / ${money(dn.carry)}（结转 3 年）</td></tr>
+          <tr><td class="lbl">本年声望加成</td><td>+${dn.yearRep || 0}</td></tr>
+        </table>`;
+      })()}
+      <p><button class="btn" data-pr="donate" data-amt="5000000">捐赠 500 万</button>
+        <span class="muted">调试捐赠直接记台账，汇算时按 12% 限额扣除。</span></p>
+    </div>
+    <div class="card">
+      <h3>对公业务竞标（v5.1.26）</h3>
+      ${(() => {
+        const td = r.tender || { open:[], perform:[], wins:0, losses:0 };
+        return `<table class="mini">
+          <tr><td class="lbl">中标 / 落标被查</td><td>${td.wins} / ${td.losses}</td></tr>
+          <tr><td class="lbl">在招标</td><td>${(td.open || []).length} 单</td></tr>
+          <tr><td class="lbl">履约中</td><td>${(td.perform || []).length} 单</td></tr>
+          <tr><td class="lbl">行贿污点 / 黑名单</td><td style="color:${(td.bribeTag || td.blackLeft) ? 'var(--bad)' : 'inherit'}">${td.bribeTag || 0} / ${td.blackLeft ? ('剩 ' + td.blackLeft + ' 天') : '无'}</td></tr>
+        </table>
+        <p>${(td.open || []).map(o => `#${o.id} ${esc(o.type)}「${esc(o.project)}」${money(o.budget)}${o.bidded ? (' · 已投 ' + o.myBid.chance + '%') : ''}`).join('、') || '暂无在招标。'}</p>`;
+      })()}
+      <p><button class="btn" data-pr="tdSpawn" data-type="charter">放标·包机</button>
+        <button class="btn" data-pr="tdSpawn" data-type="subsidy">放标·补贴</button>
+        <button class="btn" data-pr="tdClearBlack">清黑名单</button></p>
     </div>
     <div class="card">
       <h3>工作环境与员工关怀（v5.1.15）</h3>
@@ -454,14 +500,20 @@ function renderPersonnel(rep) {
 }
 $('#pr-load').onclick = () => loadPersonnel(true);
 $('#pr-slot').onchange = () => loadPersonnel(false);
-document.querySelectorAll('[data-pr]').forEach(b => b.onclick = async () => {
+/* 事件委托：renderPersonnel 会重建卡片，静态绑定会丢按钮 */
+document.addEventListener('click', async e => {
+  const b = e.target && e.target.closest ? e.target.closest('[data-pr]') : null;
+  if (!b) return;
   const action = b.dataset.pr;
   if (action === 'clearOffice' && !confirm('清空职能部门所有人员？\n\n工资与险金会立刻消失，产能归零；存档写入前自动备份。')) return;
   if (action === 'clearStrikes' && !confirm('清空全部罢工与申请记录？\n\n只删记录，不影响人员与现金。')) return;
   if (action === 'rejectAll' && !confirm('驳回全部待批罢工申请？\n\n未获批的停工将不产生运营影响。')) return;
   const slot = Number($('#pr-slot').value) || 1;
+  const extra = {};
+  if (b.dataset.amt) extra.amt = Number(b.dataset.amt) || 0;
+  if (b.dataset.type) extra.type = b.dataset.type;
   try {
-    const r = await api('/dev/personnel', { method:'POST', body: JSON.stringify({ slot, action }) });
+    const r = await api('/dev/personnel', { method:'POST', body: JSON.stringify(Object.assign({ slot, action }, extra)) });
     renderPersonnel(r.report);
     toast(r.note || '已完成');
     log('人力财税 · 机位' + slot + ' · ' + (r.note || action));

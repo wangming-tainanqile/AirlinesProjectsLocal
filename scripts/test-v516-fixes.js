@@ -181,17 +181,17 @@ ok('人事部产能把每月名额放大（封顶 ×2）', () => {
   const r = e.HR.autoRecruit(e.g, 60);
   assert(r.ok && r.total === 6 && r.quota === 6, '应招 6 人: ' + JSON.stringify({ total: r.total, quota: r.quota }));
 });
-ok('机组缺口按在役机型计，不按机头数重复', () => {
+ok('机组缺口按在册飞机架数计（同型多架分别占席）', () => {
   const one = makeHR({ fleet: [{ type: 'A320neo' }, { type: 'A320neo' }, { type: 'A320neo' }] });
   one.g.hr = { migrated: true, staff: [], seq: 0, stats: {} };
   one.HR.normalize(one.g);
   const d1 = one.HR.autoDeficit(one.g);
-  assert(d1.pilot === 2 && d1.cabin === 2 && d1.maint === 1, '单机型 3 架应只需 2/2/1: ' + JSON.stringify(d1));
+  assert(d1.pilot === 6 && d1.cabin === 6 && d1.maint === 3, '单机型 3 架应需 6/6/3: ' + JSON.stringify(d1));
   const two = makeHR({ fleet: [{ type: 'A320neo' }, { type: 'C909' }] });
   two.g.hr = { migrated: true, staff: [], seq: 0, stats: {} };
   two.HR.normalize(two.g);
   const d2 = two.HR.autoDeficit(two.g);
-  assert(d2.pilot === 4 && d2.cabin === 4 && d2.maint === 2, '两机型应需 4/4/2: ' + JSON.stringify(d2));
+  assert(d2.pilot === 4 && d2.cabin === 4 && d2.maint === 2, '两架不同型应需 4/4/2: ' + JSON.stringify(d2));
 });
 ok('同一月重复触发不再招人（去重）', () => {
   const e = makeHR({ hrAutoLevel: 3 });

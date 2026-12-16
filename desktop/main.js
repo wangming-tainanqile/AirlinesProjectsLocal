@@ -9,6 +9,7 @@
 
 const path = require('path');
 const fs = require('fs');
+const https = require('https');
 const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
 const { createServer } = require('../backend');
 
@@ -190,6 +191,11 @@ function createGameWindow() {
     width: 1320, height: 860, minWidth: 900, minHeight: 620,
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: false }
   });
+  /* v1.0.43：页面里 window.open 的 http(s) 链接一律交给系统默认浏览器，
+     不在 Electron 里再开一个没菜单的裸窗口（检查更新/下载/B 站关注都走这里） */
+  gameWin.webContents.setWindowOpenHandler(function(d){
+    openExternalSafe(d && d.url); return { action: 'deny' };
+  });
   gameWin.loadURL(url('/game/index.html'));
   gameWin.on('closed', () => { gameWin = null; });
   return gameWin;
@@ -209,6 +215,9 @@ function createDevWindow() {
     width: 1120, height: 820, x: 90, y: 60,
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: false }
   });
+  devWin.webContents.setWindowOpenHandler(function(d){
+    openExternalSafe(d && d.url); return { action: 'deny' };
+  });
   devWin.loadURL(url('/devtools/index.html'));
   devWin.on('closed', () => { devWin = null; });
   return devWin;
@@ -221,6 +230,91 @@ function popup(opts) {
   return w ? dialog.showMessageBox(w, opts) : dialog.showMessageBox(opts);
 }
 
+/* ---------- v1.0.43：检查更新（GitHub Releases）/ 外链处理 ---------- */
+const UPDATE_REPO = 'wangming-tainanqile/AirlinesProjectsLocal';
+const UPDATE_RELEASES = 'https://github.com/' + UPDATE_REPO + '/releases';
+function openExternalSafe(u){
+  try{ if(/^https?:\/\//i.test(String(u||''))) shell.openExternal(String(u)); }catch(e){}
+}
+function cmpVer(a, b){
+  function pv(v){
+    const m = String(v == null ? '' : v).trim().match(/(\d+(?:\.\d+){0,3})/);
+    return m ? m[1].split('.').map(x => parseInt(x, 10) || 0) : null;
+  }
+  const x = pv(a), y = pv(b);
+  if(!x || !y) return null;
+  const n = Math.max(x.length, y.length);
+  for(let i = 0; i < n; i++){
+    const xa = x[i] || 0, yb = y[i] || 0;
+    if(xa > yb) return 1;
+    if(xa < yb) return -1;
+  }
+  return 0;
+}
+function fetchLatestRelease(){
+  return new Promise(function(resolve, reject){
+    const req = https.get('https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest', {
+      headers: {
+        'User-Agent': 'AirlinesProjectsLocal/' + app.getVersion(),
+        'Accept': 'application/vnd.github+json'
+      }, timeout: 12000
+    }, function(res){
+      const chunks = [];
+      let size = 0;
+      res.on('data', function(c){
+        size += c.length;
+        if(size > 512 * 1024){ req.destroy(new Error('响应过大')); return; }
+        chunks.push(c);
+      });
+      res.on('end', function(){
+        if(res.statusCode === 403) return reject(new Error('GitHub API 访问受限（匿名请求可能达到每小时 60 次上限）'));
+        if(res.statusCode !== 200) return reject(new Error('GitHub 返回 HTTP ' + res.statusCode));
+        try{ resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+        catch(e){ reject(new Error('Release 响应解析失败')); }
+      });
+    });
+    req.on('timeout', function(){ req.destroy(new Error('连接 GitHub 超时')); });
+    req.on('error', reject);
+  });
+}
+function showMsg(opts){
+  const w = anyWindow();
+  return w ? dialog.showMessageBox(w, opts) : dialog.showMessageBox(opts);
+}
+function checkUpdateFromMenu(){
+  const cur = app.getVersion();
+  fetchLatestRelease().then(function(rel){
+    const tag = String((rel && rel.tag_name) || (rel && rel.name) || '');
+    const c = cmpVer(tag, cur);
+    if(c === null) throw new Error('无法识别最新版本号：' + (tag || '(空)'));
+    const latest = tag.replace(/^v/i, '');
+    if(c > 0){
+      const url = /^https:\/\/github\.com\//i.test(String(rel.html_url || '')) ? rel.html_url : UPDATE_RELEASES;
+      const exe = (Array.isArray(rel.assets) ? rel.assets : []).filter(function(a){ return /\.exe$/i.test(a.name || ''); })[0];
+      return showMsg({
+        type: 'info', title: '发现新版本 v' + latest,
+        message: '当前 v' + cur + ' → 最新 v' + latest,
+        detail: (rel.name ? rel.name + '\n' : '') +
+          (exe ? ('安装包：' + exe.name + '（' + ((+exe.size || 0) / 1048576).toFixed(1) + ' MB）\n') : '') +
+          '\n点击「打开发布页」会用系统浏览器打开下载链接，本程序不会自动覆盖安装。',
+        buttons: ['打开发布页', '稍后'], defaultId: 0, cancelId: 1
+      }).then(function(r){ if(r.response === 0) openExternalSafe(url); });
+    }
+    return showMsg({
+      type: 'info', title: '检查更新',
+      message: (c === 0 ? '已是最新版本 v' + cur : '当前版本 v' + cur + ' 不低于 GitHub 最新'),
+      detail: 'GitHub Releases 最新为 v' + latest + '。'
+    });
+  }).catch(function(e){
+    return showMsg({
+      type: 'warning', title: '检查更新失败',
+      message: String((e && e.message) || e),
+      detail: '请检查网络连接后重试，或直接打开 Releases 页面查看。',
+      buttons: ['打开 Releases 页', '关闭'], defaultId: 1, cancelId: 1
+    }).then(function(r){ if(r.response === 0) openExternalSafe(UPDATE_RELEASES); });
+  });
+}
+
 function buildMenu() {
   const template = [
     {
@@ -229,10 +323,11 @@ function buildMenu() {
           popup({
             type: 'info', title: '关于',
             message: 'Airlines Projects 本地学习版',
-            detail: '仅用于本地学习与研究。游戏原作版权归原作者所有。\n游戏端与开发者面板通过本机 127.0.0.1 服务同步。\n数据目录：' + dataDir +
+            detail: '程序版本 v' + app.getVersion() + '\n仅用于本地学习与研究。游戏原作版权归原作者所有。\n游戏端与开发者面板通过本机 127.0.0.1 服务同步。\n数据目录：' + dataDir +
               '\n来源：' + DATA_SOURCE_TEXT[dataSource]
           });
         } },
+        { label: '检查更新…', click() { checkUpdateFromMenu(); } },
         { type: 'separator' },
         { label: '退出', role: 'quit' }
       ]
