@@ -2510,11 +2510,12 @@ async function req(p, opt) {
         && /dispatchCover/.test(viewsSrcV44)
         && /整架飞机配组/.test(tutSrcV44), '');
       check('v1.0.44 版本号一致（5.1.28 / 1.0.44）与更新日志',
-        /GAME_VER = '5\.1\.28'/.test(clSrcV44)
-        && /APP_VER = '1\.0\.44'/.test(clSrcV44)
-        && /v:'5\.1\.28'/.test(clSrcV44)
-        && /GAME_VER_NOTE = '机组整架配组/.test(clSrcV44)
-        && pkgV44.version === '1.0.44', 'pkg=' + pkgV44.version);
+        /* 这一条校验的是「历史版本」：版本号随后续更新前进后，当前 GAME_VER/APP_VER
+           /package.json 不再是 5.1.28/1.0.44，应检查 CHANGELOG 条目仍在，而不是当期版本。 */
+        /v:'5\.1\.28'/.test(clSrcV44)
+        && /机组整架配组/.test(clSrcV44)
+        && /## 1\.0\.44 - /.test(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8')),
+        'pkg=' + pkgV44.version);
     }
 
     /* --- F. 教学系统行为（迁移 / 推进 / 解锁插入 / 手册 / 恢复） --- */
